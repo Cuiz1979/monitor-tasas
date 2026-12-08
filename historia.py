@@ -70,7 +70,9 @@ def reconstruir(desde_s):
     for f in sorted({f for s in px.values() for f in s}):
         if f < desde_s or f >= date.today().isoformat() or rows.get(f, {}).get("origen", "").startswith("en vivo"): continue
         p = {t: s[f] for t, s in px.items() if f in s}
-        if len(p) < 6: continue
+        # Solo días con casi toda la curva: con pocos bonos el ajuste no es confiable.
+        nf = sum(1 for x in inst["fija"] if x["ticker"] in p); nc = sum(1 for x in inst["cer"] if x["ticker"] in p)
+        if nf < 5 or nc < len(inst["cer"]) - 1: continue
         try:
             d = M.compute({"hoy": date.fromisoformat(f), "px": p, "cer": cer})
             rows[f] = fila(d, "reconstruido (cierre BYMA)"); n += 1

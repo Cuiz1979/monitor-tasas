@@ -288,11 +288,13 @@ def compute(hist=None):
     for r in fix: r["tea_fit"] = fija_fit(r["d"]) if fija_fit else None
     dmin_f = min((r["d"] for r in fix), default=None); dmax_f = max((r["d"] for r in fix), default=None)
     dmax_c = max((r["d"] for r in cer_rows), default=None)
+    dmin_c = min((r["d"] for r in cer_rows if r["d"] >= 85), default=None)
     k0 = cer_s[max(cer_s)] / cer_base if (cer_s and cer_base) else None
     def need_d(d):  # CER(vto-10)/CER(liq-10) de equilibrio, desde las curvas ajustadas
         return ((1 + fija_fit(d) / 100) / (1 + fit(d) / 100)) ** (d / 365)
     def ipc_prom(d):  # IPC mensual promedio implícito hasta un plazo, sin el CER ya conocido
         if not (fija_fit and fit and k0 and cer_last) or not (dmin_f <= d <= dmax_f * 1.02): return None
+        if d < (dmin_c or 85) * 0.9 and d > 85: return None
         v10 = add_habiles(liq + timedelta(days=d), -10, fer); unk = (v10 - cer_last).days
         if unk < 15: return None
         return ((need_d(d) / k0) ** (30.4 / unk) - 1) * 100
@@ -303,8 +305,8 @@ def compute(hist=None):
         def L(X):  # log del CER desconocido acumulado entre cer_last y X (fecha de CER)
             if X <= cer_last: return 0.0
             v = add_habiles(X, 10, fer); d = (v - liq).days
-            if d > dmax_f * 1.02 or d < 1: return None
-            return math.log(need_d(max(d, dmin_f)) / k0)
+            if d > dmax_f * 1.02 or d < dmin_f * 0.9: return None  # sin extrapolar fuera de la curva
+            return math.log(need_d(d) / k0)
         y, m = ipc_mes(cer_last + timedelta(days=1))
         for _ in range(18):
             y1, m1 = (y, m + 1) if m < 12 else (y + 1, 1)
@@ -332,7 +334,7 @@ def compute(hist=None):
     H_["tea_fija_3m"] = fija_fit(91) if fija_fit and dmin_f <= 91 <= dmax_f else None
     H_["tea_fija_6m"] = fija_fit(182) if fija_fit and dmin_f <= 182 <= dmax_f * 1.02 else None
     for k, dd in (("real_cer_6m", 182), ("real_cer_1a", 365), ("real_cer_2a", 730)):
-        H_[k] = fit(dd) if fit and dmax_c and dd <= dmax_c * 1.02 else None
+        H_[k] = fit(dd) if fit and dmax_c and dd <= dmax_c * 1.02 and dd >= (dmin_c or 0) * 0.9 else None
     H_["fwd_real_1a1a"] = fwd(fit(365), 365, fit(730), 730) if fit and dmax_c and dmax_c >= 715 else None
     H_["fwd_real_TZXD7_TZXD8"], H_["spread_TZXD8_TZXD7"] = par("TZXD7", "TZXD8")
     H_["fwd_real_TZX27_TZX28"], H_["spread_TZX28_TZX27"] = par("TZX27", "TZX28")
