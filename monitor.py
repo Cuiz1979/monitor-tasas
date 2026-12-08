@@ -81,8 +81,11 @@ def prices_data912():
 
 def pick(p):
     if not p: return None, None
+    b, a = p.get("bid"), p.get("ask")
+    if b and a and a >= b and (a - b) / ((a + b) / 2) < 0.015:  # puntas razonables: más robusto que un último operado suelto
+        return (b + a) / 2, "punta media"
     if p.get("last"): return p["last"], "último"
-    if p.get("bid") and p.get("ask"): return (p["bid"] + p["ask"]) / 2, "punta media"
+    if b and a: return (b + a) / 2, "punta media"
     if p.get("close"): return p["close"], "cierre anterior"
     return None, None
 
@@ -149,11 +152,12 @@ def compute():
     # BCRA
     ref0 = add_habiles(liq0, -10, fer); reft = add_habiles(liq, -10, fer)
     bc = {"cer": None, "cer_fecha": None, "uva": None, "pf30": None, "tamar": None, "tamar_fecha": None, "ipc": None, "ipc_fecha": None}
-    ratio = None
+    ratio = None; cer_s = {}
     if not OFFLINE:
         try:
             s = bcra_series(30, (ref0 - timedelta(days=5)).isoformat(), (hoy + timedelta(days=40)).isoformat())
             if s:
+                cer_s = s
                 f_last = max(s); bc["cer"], bc["cer_fecha"] = s[f_last], f_last
                 a, b = s.get(ref0.isoformat()), s.get(reft.isoformat())
                 if a and b: ratio = b / a
@@ -183,6 +187,31 @@ def compute():
         cer_rows.append({"t": x["ticker"], "v": x["vence"], "d": d, "p": p, "pt": ptipo, "vt": vt, "r": r})
     cer_rows.sort(key=lambda r: r["d"])
     xs = [r["d"] for r in cer_rows]; ys = [r["r"] for r in cer_rows]
+    # Curva CER ajustada: TIR real = a + b*ln(días), con bonos de 3 meses a 2 años.
+    # Los muy cortos se excluyen: casi todo su CER ya está fijado y su TIR real distorsiona.
+    pts = [(math.log(r["d"]), r["r"]) for r in cer_rows if 85 <= r["d"] <= 730]
+    fit = None
+    if len(pts) >= 3:
+        n = len(pts); mx = sum(p[0] for p in pts) / n; my = sum(p[1] for p in pts) / n
+        sxx = sum((p[0] - mx) ** 2 for p in pts)
+        if sxx > 0:
+            b_ = sum((p[0] - mx) * (p[1] - my) for p in pts) / sxx; a_ = my - b_ * mx
+            fit_log = lambda d: a_ + b_ * math.log(max(d, 1))
+            # Debajo de 85 días no se extrapola el logaritmo: se une con los bonos cortos reales.
+            sx = [r["d"] for r in cer_rows if r["d"] < 85] + [85]
+            sy = [r["r"] for r in cer_rows if r["d"] < 85] + [fit_log(85)]
+            fit = lambda d: fit_log(d) if d >= 85 else interp(sx, sy, d)
+    for r in cer_rows: r["r_fit"] = fit(r["d"]) if fit else None
+    # Rezago del CER: el CER de un día del período 16/m a 15/m+1 sale del IPC del mes m-1.
+    # El bono CER ajusta por CER de 10 hábiles antes de liquidación y de vencimiento.
+    MES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"]
+    def ipc_mes(d):  # mes de IPC que determina el CER del día d
+        y, m = d.year, d.month - (1 if d.day >= 16 else 2)
+        while m < 1: m += 12; y -= 1
+        return y, m
+    def lbl(ym): return f"{MES[ym[1]-1]}-{str(ym[0])[2:]}"
+    cer_last = D(bc["cer_fecha"]) if bc["cer_fecha"] else None
+    cer_base = cer_s.get(reft.isoformat()) if cer_s else None
     # REM TAMAR path
     path = [(liq, tamar_hoy)] + [(D(a), b) for a, b in inst["rem"]["tamar"]]
     def tamar_rem(dd):
@@ -200,13 +229,23 @@ def compute():
         g = x["pago_final"] / p
         tea = (g ** (365 / d) - 1) * 100; tem = (g ** (30 / d) - 1) * 100
         tna = (g - 1) * 365 / d * 100; tna_m = ((1 + tea / 100) ** (32 / 365) - 1) * 365 / 32 * 100
-        r = interp(xs, ys, d)
+        r_par = interp(xs, ys, d)
+        r = fit(d) if fit else r_par
         be = ((1 + tea / 100) / (1 + r / 100) - 1) * 100 if r is not None else None
         fix.append({"t": x["ticker"], "v": x["vence"], "d": d, "p": p, "pt": ptipo, "pf": x["pago_final"], "ok": x["verificado"],
                     "tna": tna, "tem": tem, "tea": tea, "tna_m": tna_m, "r": r,
                     "be": be, "bem": ((1 + be / 100) ** (1 / 12) - 1) * 100 if be is not None else None,
                     "ba": ((1 + be / 100) ** (d / 365) - 1) * 100 if be is not None else None,
-                    "tamar_rem": tamar_rem(v)})
+                    "tamar_rem": tamar_rem(v), "r_par": r_par})
+        row = fix[-1]; row["bem_cer"] = row["bem"]; row["ipc_m"] = None
+        # IPC mensual implícito, descontando el CER que ya se conoce
+        if r is not None and cer_base and cer_last:
+            v10 = add_habiles(v, -10, fer); unk = (v10 - cer_last).days
+            k_known = cer_s[max(f for f in cer_s if f <= min(cer_last, v10).isoformat())] / cer_base
+            need = g / (1 + r / 100) ** (d / 365)  # CER(vto-10) / CER(liq-10) que iguala ambas inversiones
+            if unk >= 15:
+                ipc = ((need / k_known) ** (30.4 / unk) - 1) * 100
+                row.update(ipc_m=ipc, bem=ipc, ipc_desde=lbl(ipc_mes(cer_last + timedelta(days=1))), ipc_hasta=lbl(ipc_mes(v10)))
     fxs = [r["d"] for r in fix]; fys = [r["tna_m"] for r in fix]
     tam = []
     for x in inst["tamar"]:
@@ -225,7 +264,7 @@ def compute():
     rem = inst["rem"]
     return {"hora": datetime.now().strftime("%d/%m/%Y %H:%M:%S"), "liq": liq.isoformat(), "fuente_precios": src,
             "offline": OFFLINE, "avisos": avisos, "bcra": bc, "cer_ratio": ratio, "tamar_hoy": tamar_hoy,
-            "fija": fix, "cer": cer_rows, "tamar": tam, "rem": rem,
+            "fija": fix, "cer": cer_rows, "curva_cer": "ajustada a+b·ln(días), 3m-2a" if fit else "interpolada par a par", "tamar": tam, "rem": rem,
             "calendario": [c for c in inst["calendario"] if c[0] >= hoy.isoformat()]}
 
 # ---------------- Servidor ----------------
@@ -264,8 +303,8 @@ if __name__ == "__main__":
         with open(out, "w", encoding="utf-8") as f: json.dump(d, f, ensure_ascii=False)
         print("OK", out, "| precios:", d["fuente_precios"], "| avisos:", d["avisos"])
         print("BCRA", d["bcra"], "| ratio CER", round(d["cer_ratio"], 6), "| liq", d["liq"])
-        for r in d["fija"]: print("FIJA", r["t"], r["d"], r["p"], r["pt"], "TEA", round(r["tea"], 2), "real", round(r["r"], 2), "BE", round(r["be"], 2), "BEm", round(r["bem"], 3))
-        for r in d["cer"]: print("CER", r["t"], r["d"], r["p"], r["pt"], "VT", round(r["vt"], 3), "real", round(r["r"], 2))
+        for r in d["fija"]: print("FIJA", r["t"], r["d"], r["p"], r["pt"], "TEA", round(r["tea"], 2), "real", round(r["r"], 2), "par", round(r["r_par"], 2), "BE", round(r["be"], 2), "BEm_cer", round(r["bem_cer"], 3), "IPCm", r["ipc_m"] and round(r["ipc_m"], 3), r.get("ipc_desde"), r.get("ipc_hasta"))
+        for r in d["cer"]: print("CER", r["t"], r["d"], r["p"], r["pt"], "VT", round(r["vt"], 3), "real", round(r["r"], 2), "fit", r["r_fit"] and round(r["r_fit"], 2))
         sys.exit()
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     url = f"http://localhost:{PORT}"
