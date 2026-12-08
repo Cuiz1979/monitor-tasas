@@ -197,10 +197,8 @@ def compute():
         if sxx > 0:
             b_ = sum((p[0] - mx) * (p[1] - my) for p in pts) / sxx; a_ = my - b_ * mx
             fit_log = lambda d: a_ + b_ * math.log(max(d, 1))
-            # Debajo de 85 días no se extrapola el logaritmo: se une con los bonos cortos reales.
-            sx = [r["d"] for r in cer_rows if r["d"] < 85] + [85]
-            sy = [r["r"] for r in cer_rows if r["d"] < 85] + [fit_log(85)]
-            fit = lambda d: fit_log(d) if d >= 85 else interp(sx, sy, d)
+            # Debajo de 85 días la curva se toma plana (como hace 1816, que deja afuera al X29E7).
+            fit = lambda d: fit_log(max(d, 85))
     for r in cer_rows: r["r_fit"] = fit(r["d"]) if fit else None
     # Rezago del CER: el CER de un día del período 16/m a 15/m+1 sale del IPC del mes m-1.
     # El bono CER ajusta por CER de 10 hábiles antes de liquidación y de vencimiento.
