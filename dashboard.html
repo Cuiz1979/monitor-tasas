@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitor tasas en vivo</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: sobrio, de mesa de finanzas; la conclusión primero, los números con su fuente.
+   IDEA: un informe de research de renta fija en pesos, una hoja impresa con la curva arriba.
+   PICTURE: inflación implícita mensual por plazo (puntos) contra la línea del REM.
+   COLOUR and TYPE: blanco, tinta #101418, amarillo #ffd84a solo detrás del dato clave, pizarra; Manrope.
+   LAYOUT: gráfico y hallazgo arriba, tablas después, calculadora, calendario, fuentes. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#eef1f4);--mut:light-dark(#5b6670,#9aa6b2);--line:light-dark(#e3e7ea,#262d35);--card:light-dark(#f6f7f8,#171d24);--y:#ffd84a;--fix:light-dark(#1f5f8b,#6fb3e6);--cer:light-dark(#8a3b6b,#e08bbd);--rem:light-dark(#101418,#eef1f4)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.08;margin:0 0 10px;text-wrap:balance;font-weight:800}
+h2{font-size:22px;margin:0 0 6px;font-weight:700}
+.sub{color:var(--mut);margin:0 0 4px;max-width:70ch}
+.asof{font-size:13px;color:var(--mut)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;margin:22px 0}
+.k{background:var(--card);border-radius:10px;padding:14px 16px}
+.k b{display:block;font-size:30px;line-height:1.1;font-weight:800;white-space:nowrap}
+.k span{font-size:13px;color:var(--mut)}
+.k.hl{background:var(--y);color:#101418}.k.hl span{color:#3a3f44}
+.fig{position:relative;min-height:340px;margin-top:8px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:16px;font-size:13px;color:var(--mut);margin-top:6px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 9px;border-radius:6px;opacity:0;transition:opacity .12s;white-space:nowrap}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{font-size:13px;color:var(--mut);font-weight:600}
+th:first-child,td:first-child,th.l,td.l{text-align:left}
+td.g{color:var(--mut)}
+pre,.scroll{overflow-x:auto}
+.note{font-size:13px;color:var(--mut);margin-top:8px;max-width:80ch}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:28px}
+.calc{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px;margin-top:12px}
+label{font-size:13px;color:var(--mut);display:block}
+input{width:100%;font:16px Manrope,sans-serif;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:44px}
+input:focus{outline:2px solid var(--fix);outline-offset:1px}
+.res{margin-top:16px;background:var(--card);border-radius:10px;padding:16px}
+.res b.big{font-size:34px;font-weight:800}
+.cal li{display:grid;grid-template-columns:7.5em 1fr;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);list-style:none}
+.cal{padding:0;margin:10px 0 0}.cal time{font-weight:700;white-space:nowrap}
+.tag{font-size:12px;color:var(--mut)}
+a{color:var(--fix)}
+button{font:600 14px Manrope,sans-serif;min-height:36px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;margin-left:8px}
+.quote{border-left:3px solid var(--y);padding:4px 0 4px 14px;margin:12px 0}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px}}
+</style>
+</head>
+<body>
+<section class="band" id="top">
+  <p class="asof"><span id="estado">Cargando…</span> <button id="upd" type="button">Actualizar ahora</button></p>
+  <div id="avisos" class="note"></div>
+  <h1 id="titulo">Monitor tasa fija vs CER vs TAMAR</h1>
+  <p class="sub" id="bajada"></p>
+  <div class="kpis" id="kpis"></div>
+  <h2>Inflación implícita mensual por vencimiento</h2>
+  <div class="fig" id="fig"><svg id="chart" role="img" aria-label="Inflación implícita mensual por vencimiento versus REM"></svg><div class="tip" id="tip"></div></div>
+  <div class="legend"><span><i style="background:var(--fix)"></i>Implícita (fija vs CER)</span><span><i style="background:var(--y)"></i>REM, inflación mensual esperada</span><span><i style="background:var(--mut)"></i>Último IPC</span></div>
+  <p class="note">El CER se arma con la inflación de hace ~1 mes y los bonos ajustan con 10 días hábiles de rezago: la implícita a un plazo cubre aproximadamente la inflación desde el mes pasado hasta un mes antes del vencimiento.</p>
+</section>
+
+<section class="band" id="fija">
+  <h2>Tasa fija e inflación de equilibrio</h2>
+  <div class="scroll"><table id="tf"></table></div>
+  <p class="note">TEA = (pago final / precio)^(365/días) − 1. Implícita = (1+TEA)/(1+TIR real CER interpolada al mismo plazo) − 1. * = pago final no verificado en fuente oficial (revisalo en instrumentos.json).</p>
+</section>
+
+<section class="band" id="tamar">
+  <h2>Tasa fija vs TAMAR</h2>
+  <p class="sub">La TNA de cada LECAP/BONCAP en convención 32/365 (la misma de la TAMAR) es la TAMAR promedio que tendría que pagar un instrumento TAMAR sin margen para empatarle. Se compara con la TAMAR que espera el REM en ese plazo.</p>
+  <div class="scroll"><table id="tt"></table></div>
+  <h2 style="margin-top:24px">Instrumentos TAMAR</h2>
+  <div class="scroll"><table id="tm"></table></div>
+  <p class="note">TAMAR de equilibrio = TNA de la tasa fija al mismo plazo − margen del instrumento. Si el REM espera más TAMAR que eso, el instrumento TAMAR rinde más. El margen de mercado es una foto de tu pantalla de 1816 del 7/12 (no se recalcula solo; se edita en instrumentos.json). Para los vencimientos más allá de julio 2027 no hay LECAP/BONCAP comparable.</p>
+</section>
+
+<section class="band two" id="cer">
+  <div>
+    <h2>Curva CER: rendimiento real</h2>
+    <div class="scroll"><table id="tc"></table></div>
+    <p class="note">Valor técnico = 100 × coeficiente al 9/12 × CER de referencia hoy / CER de referencia al 9/12 (BCRA, 10 días hábiles de rezago). TIR real = (valor técnico / precio)^(365/días) − 1.</p>
+  </div>
+  <div id="pf">
+    <h2>Plazo fijo: fija vs UVA</h2>
+    <form class="calc" id="f">
+      <div><label for="tna">TNA tasa fija (%)</label><input id="tna" type="number" step="0.01"></div>
+      <div><label for="dias">Plazo (días)</label><input id="dias" type="number" step="1" value="180"></div>
+      <div><label for="adic">Adicional UVA (TNA %)</label><input id="adic" type="number" step="0.01" value="0.91"></div>
+      <div><label for="exp">Inflación esperada en el plazo (%)</label><input id="exp" type="number" step="0.1"></div>
+    </form>
+    <div class="res" id="out" aria-live="polite"></div>
+    <p class="note">La TNA arranca con la tasa de depósitos a 30 días del BCRA (serie 12) y la inflación con el REM a 6 meses. Fija = capital × (1 + TNA × días/365). UVA = capital × (1 + inflación) × (1 + adicional × días/365).</p>
+  </div>
+</section>
+
+<section class="band two" id="agenda">
+  <div>
+    <h2>Próximos datos</h2>
+    <ul class="cal" id="cal"></ul>
+    <p class="note">IPC: calendario oficial del INDEC. REM: fecha estimada. Se editan en instrumentos.json.</p>
+  </div>
+  <div>
+    <h2>Datos del BCRA</h2>
+    <ul class="cal" id="ref"></ul>
+    <h2 style="margin-top:18px">Lo que se dice en X</h2>
+    <p class="note">Leer X automáticamente requiere la API paga de X. Referencia que seguís: <a href="https://x.com/NauBernues">@NauBernues</a>.</p>
+  </div>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const f=(x,n=2)=>x==null||isNaN(x)?'—':Number(x).toLocaleString('es-AR',{minimumFractionDigits:n,maximumFractionDigits:n});
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fd=s=>s?s.slice(8,10)+'/'+s.slice(5,7)+'/'+s.slice(2,4):'—';
+let D=null,pfInit=false;
+const s=$('chart'),tip=$('tip');
+function draw(){if(!D)return;const fix=D.fija.filter(r=>r.bem!=null);if(!fix.length)return;
+ const W=s.clientWidth,H=s.clientHeight,m={l:46,r:16,t:16,b:40},sm=W<520;
+ const REM=D.rem.inflacion_mensual_esperada,IPC=D.bcra.ipc;
+ const vals=fix.map(r=>r.bem).concat([REM,IPC||REM]);
+ const y0=Math.floor((Math.min(...vals)-0.15)*10)/10,y1=Math.ceil((Math.max(...vals)+0.15)*10)/10,x1=Math.max(...fix.map(r=>r.d))*1.08;
+ const X=d=>m.l+d/x1*(W-m.l-m.r),Y=v=>m.t+(y1-v)/(y1-y0)*(H-m.t-m.b);
+ let g='';const st=(y1-y0)>1?0.5:0.2;
+ for(let v=y0;v<=y1+1e-9;v+=st){g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${m.l-8}" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="var(--mut)">${f(v,1)}%</text>`}
+ const sx=sm?90:30;for(let d=0;d<=x1;d+=sx){g+=`<text x="${X(d)}" y="${H-m.b+18}" text-anchor="middle" font-size="12" fill="var(--mut)">${d}</text>`}
+ g+=`<text x="${(W+m.l)/2}" y="${H-4}" text-anchor="middle" font-size="12" fill="var(--mut)">días al vencimiento</text>`;
+ if(IPC){g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(IPC)}" y2="${Y(IPC)}" stroke="var(--mut)" stroke-dasharray="4 4"/><text x="${W-m.r}" y="${Y(IPC)-7}" text-anchor="end" font-size="12" fill="var(--mut)">IPC ${f(IPC,1)}%</text>`}
+ g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(REM)}" y2="${Y(REM)}" stroke="var(--y)" stroke-width="3"/><text x="${W-m.r}" y="${Y(REM)+18}" text-anchor="end" font-size="12" font-weight="700" fill="var(--ink)">REM ${f(REM,1)}%</text>`;
+ g+=`<polyline fill="none" stroke="var(--fix)" stroke-width="2" points="${fix.map(r=>X(r.d)+','+Y(r.bem)).join(' ')}"/>`;
+ g+=fix.map((r,i)=>`<circle data-i="${i}" cx="${X(r.d)}" cy="${Y(r.bem)}" r="${sm?5:6}" fill="var(--fix)" stroke="var(--bg)" stroke-width="2"/>`+(sm&&i%2?'':`<text x="${X(r.d)}" y="${Y(r.bem)-11}" text-anchor="middle" font-size="11" fill="var(--mut)">${esc(r.t)}</text>`)).join('');
+ s.innerHTML=g;
+ s.querySelectorAll('circle').forEach(c=>{const r=fix[+c.dataset.i];const show=()=>{tip.textContent=`${r.t}: ${f(r.bem)}% mensual · ${f(r.ba)}% acumulado`;tip.style.opacity=1;tip.style.left=Math.max(4,Math.min(+c.getAttribute('cx')+10,W-tip.offsetWidth-4))+'px';tip.style.top=(+c.getAttribute('cy')+12)+'px'};c.addEventListener('mouseenter',show);c.addEventListener('click',show);c.addEventListener('mouseleave',()=>tip.style.opacity=0)});
+}
+const ro=new ResizeObserver(draw);ro.observe(s);
+
+function render(){
+ const fix=D.fija,b=D.bcra,rem=D.rem;
+ $('estado').textContent=`Precios: ${D.fuente_precios} · actualizado ${D.hora} · liquidación ${fd(D.liq)}`;
+ $('avisos').innerHTML=(D.avisos||[]).map(a=>'⚠ '+esc(a)).join('<br>');
+ const ok=fix.filter(r=>r.bem!=null);
+ const avg=ok.length?ok.reduce((a,r)=>a+r.bem,0)/ok.length:null;
+ const six=ok.reduce((a,r)=>!a||Math.abs(r.d-182)<Math.abs(a.d-182)?r:a,null);
+ const dif=avg!=null?avg-rem.inflacion_mensual_esperada:null;
+ $('titulo').textContent=avg==null?'Monitor tasa fija vs CER vs TAMAR':`El mercado pricea ${f(avg,1)}% mensual de inflación; el REM espera ${f(rem.inflacion_mensual_esperada,1)}%`;
+ $('bajada').textContent=dif==null?'':(dif>0?`La tasa fija le gana al CER si la inflación queda por debajo de ~${f(avg,1)}% por mes. Eso está ${f(dif,1)} puntos por encima del REM: si el REM acierta, conviene la fija.`:`La implícita está por debajo del REM: si el REM acierta, conviene CER.`);
+ const k=[[six?f(six.ba,1)+'%':'—',six?`inflación implícita acumulada hasta ${fd(six.v)} (${six.t})`:'',1],[six?f(six.bem,2)+'%':'—','implícita mensual a ~6 meses'],[f(rem.inflacion_mensual_esperada,1)+'%',`REM (publicado ${fd(rem.publicado)}), mensual`],[f(b.ipc,1)+'%',`último IPC (${b.ipc_fecha?fd(b.ipc_fecha):'—'})`],[f(b.cer,4),`CER al ${fd(b.cer_fecha)}`],[f(D.tamar_hoy,2)+'%',`TAMAR privados ${b.tamar_fecha?'al '+fd(b.tamar_fecha):'(sin dato BCRA)'}`]];
+ $('kpis').innerHTML=k.map(x=>`<div class="k${x[2]?' hl':''}"><b>${esc(x[0])}</b><span>${esc(x[1])}</span></div>`).join('');
+ $('tf').innerHTML='<thead><tr><th>Ticker</th><th>Vence</th><th>Días</th><th>Precio</th><th class="l">Fuente</th><th>Pago final</th><th>TNA</th><th>TEM</th><th>TEA</th><th>TIR real CER</th><th>Implícita anual</th><th>Implícita mensual</th><th>Implícita acumulada</th></tr></thead><tbody>'+fix.map(r=>`<tr><td><b>${esc(r.t)}</b></td><td>${fd(r.v)}</td><td>${r.d}</td><td>${f(r.p)}</td><td class="l g">${esc(r.pt)}</td><td>${f(r.pf)}${r.ok?'':'*'}</td><td>${f(r.tna)}%</td><td>${f(r.tem)}%</td><td>${f(r.tea)}%</td><td>${f(r.r)}%</td><td>${f(r.be)}%</td><td><b>${f(r.bem)}%</b></td><td>${f(r.ba)}%</td></tr>`).join('')+'</tbody>';
+ $('tt').innerHTML='<thead><tr><th>Ticker</th><th>Vence</th><th>TNA fija (conv. 32/365) = TAMAR de equilibrio</th><th>TAMAR esperada REM (promedio)</th><th>Diferencia</th></tr></thead><tbody>'+fix.map(r=>`<tr><td><b>${esc(r.t)}</b></td><td>${fd(r.v)}</td><td>${f(r.tna_m)}%</td><td>${f(r.tamar_rem)}%</td><td><b>${r.tna_m-r.tamar_rem>0?'+':''}${f(r.tna_m-r.tamar_rem)} pp</b></td></tr>`).join('')+'</tbody>';
+ $('tm').innerHTML='<thead><tr><th>Ticker</th><th>Vence</th><th>Precio</th><th>Margen de mercado</th><th>TNA si TAMAR queda igual</th><th>TNA si TAMAR sigue al REM</th><th>TNA fija mismo plazo</th><th>TAMAR de equilibrio</th><th class="l">Si el REM acierta</th></tr></thead><tbody>'+D.tamar.map(r=>{const v=r.tamar_eq!=null?(r.tamar_rem>r.tamar_eq?'conviene TAMAR':'conviene fija'):'sin fija comparable';return `<tr><td><b>${esc(r.t)}</b>${r.tipo==='dual'?' <span class="tag">dual</span>':''}</td><td>${fd(r.v)}</td><td>${f(r.p)}</td><td>${r.m==null?'—':f(r.m)+'%'}</td><td>${f(r.tna_flat)}%</td><td>${f(r.tna_rem)}%</td><td>${f(r.fija_tna)}%</td><td>${f(r.tamar_eq)}%</td><td class="l">${v}</td></tr>`}).join('')+'</tbody>';
+ $('tc').innerHTML='<thead><tr><th>Ticker</th><th>Vence</th><th>Precio</th><th>Valor técnico</th><th>TIR real</th></tr></thead><tbody>'+D.cer.map(r=>`<tr><td><b>${esc(r.t)}</b></td><td>${fd(r.v)}</td><td>${f(r.p)}</td><td>${f(r.vt)}</td><td>${f(r.r)}%</td></tr>`).join('')+'</tbody>';
+ $('cal').innerHTML=D.calendario.map(c=>`<li><time>${fd(c[0])}</time><span>${esc(c[1])}${c[2]?` <span class="tag">· ${esc(c[2])}</span>`:''}</span></li>`).join('');
+ const ref=[['CER',f(b.cer,4),b.cer_fecha],['UVA',f(b.uva,2),''],['Plazo fijo 30 días (TNA)',f(b.pf30,2)+'%',''],['TAMAR privados (TNA)',f(b.tamar,2)+'%',b.tamar_fecha],['REM inflación 12 meses',f(rem.inflacion_12m,1)+'%',rem.publicado]];
+ $('ref').innerHTML=ref.map(c=>`<li><time>${esc(c[1])}</time><span>${esc(c[0])}${c[2]?` <span class="tag">· ${fd(c[2])}</span>`:''}</span></li>`).join('');
+ if(!pfInit){pfInit=true;let sv=null;try{sv=JSON.parse(localStorage.getItem('pfcalc')||'null')}catch(e){}
+  $('tna').value=sv?.tna??(b.pf30??21.67);$('exp').value=sv?.exp??rem.inflacion_6m_acumulada;if(sv?.dias)$('dias').value=sv.dias;if(sv?.adic!=null)$('adic').value=sv.adic;calc()}
+ draw();
+}
+const ids=['tna','dias','adic','exp'],out=$('out');
+function calc(){const v={};ids.forEach(k=>v[k]=parseFloat($(k).value));try{localStorage.setItem('pfcalc',JSON.stringify(v))}catch(e){}
+ if(!(v.dias>0)||isNaN(v.tna)){out.textContent='Completá TNA y plazo.';return}
+ const fija=1+v.tna/100*v.dias/365,ad=1+(isNaN(v.adic)?0:v.adic)/100*v.dias/365,be=(fija/ad-1)*100,be0=(fija-1)*100,bem=(Math.pow(1+be/100,30/v.dias)-1)*100;
+ let verd='';if(!isNaN(v.exp)){const uva=(1+v.exp/100)*ad;verd=v.exp>be?`Con ${f(v.exp,1)}% de inflación conviene UVA: $${f(uva*1e6,0)} contra $${f(fija*1e6,0)} por cada $1.000.000.`:`Con ${f(v.exp,1)}% de inflación conviene la fija: $${f(fija*1e6,0)} contra $${f(uva*1e6,0)} por cada $1.000.000.`}
+ out.innerHTML=`<span class="tag">Inflación de equilibrio en el plazo</span><br><b class="big">${f(be,1)}%</b> <span class="tag">(${f(bem,2)}% mensual; sin adicional ${f(be0,1)}%)</span><p style="margin:8px 0 0">${esc(verd)}</p>`}
+$('f').addEventListener('input',calc);$('f').addEventListener('submit',e=>e.preventDefault());
+async function load(force){try{const r=await fetch('/data.json'+(force?'?force':''),{cache:'no-store'});D=await r.json();render()}catch(e){$('estado').textContent='No pude leer los datos del programa local. ¿Está corriendo monitor.py?'}}
+$('upd').addEventListener('click',()=>load(true));
+load(false);const timer=setInterval(()=>load(false),60000);
+}
+</script>
+</body>
+</html>

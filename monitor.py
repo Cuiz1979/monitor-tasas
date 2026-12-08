@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Monitor tasa fija vs CER vs TAMAR — servidor local.
+
+Uso:  python monitor.py            (abre http://localhost:8050)
+      python monitor.py --offline  (usa precios de referencia, sin internet)
+
+Precios: API de 1816 (Primary/xOMS) si config.ini tiene usuario; si falla, data912.com.
+CER, TAMAR, plazo fijo e IPC: API de estadísticas del BCRA.
+Solo usa la librería estándar de Python (no hace falta instalar nada).
+"""
+import configparser, json, math, os, ssl, sys, threading, time, urllib.parse, urllib.request, webbrowser
+from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+OFFLINE = "--offline" in sys.argv
+
+cfg = configparser.ConfigParser()
+cfg.read(os.path.join(BASE, "config.ini"), encoding="utf-8")
+# En GitHub las claves vienen de Secrets como variables de entorno (MONITOR_API_URL, etc.).
+C = lambda k, d="": (os.environ.get("MONITOR_" + k.upper()) or cfg.get("monitor", k, fallback=d)).strip()
+API_URL = C("api_url").rstrip("/")
+API_USER, API_PASS = C("api_usuario"), C("api_clave")
+PLAZO = C("plazo_liquidacion", "24hs")
+PORT = int(C("puerto", "8050"))
+REFRESH = int(C("refresco_segundos", "60"))
+
+def load_inst():
+    with open(os.path.join(BASE, "instrumentos.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+def D(s): return datetime.strptime(s, "%Y-%m-%d").date()
+
+# ---------------- HTTP ----------------
+CTX = ssl.create_default_context()
+def http(url, headers=None, data=None, method=None, timeout=15):
+    req = urllib.request.Request(url, headers={"User-Agent": "monitor-tasas/1.0", **(headers or {})}, data=data, method=method)
+    with urllib.request.urlopen(req, timeout=timeout, context=CTX) as r:
+        return r.read(), dict(r.headers)
+
+# ---------------- Precios ----------------
+_token = {"v": None, "t": 0}
+def token_1816():
+    if _token["v"] and time.time() - _token["t"] < 20 * 3600:
+        return _token["v"]
+    _, h = http(API_URL + "/auth/getToken", {"X-Username": API_USER, "X-Password": API_PASS}, data=b"", method="POST")
+    tok = next((v for k, v in h.items() if k.lower() == "x-auth-token"), None)
+    if not tok:
+        raise RuntimeError("1816 no devolvió token (revisá usuario/clave/URL)")
+    _token.update(v=tok, t=time.time())
+    return tok
+
+def px_from_md(md):
+    la = (md.get("LA") or {}).get("price") if isinstance(md.get("LA"), dict) else None
+    bi = md.get("BI") or []; of = md.get("OF") or []
+    b = bi[0]["price"] if bi else None; a = of[0]["price"] if of else None
+    cl = (md.get("CL") or {}).get("price") if isinstance(md.get("CL"), dict) else None
+    return {"last": la, "bid": b, "ask": a, "close": cl}
+
+def prices_1816(tickers):
+    tok = token_1816(); out = {}
+    for t in tickers:
+        sym = f"MERV - XMEV - {t} - {PLAZO}"
+        q = urllib.parse.urlencode({"marketId": "ROFX", "symbol": sym, "entries": "LA,BI,OF,CL", "depth": 1})
+        try:
+            body, _ = http(f"{API_URL}/rest/marketdata/get?{q}", {"X-Auth-Token": tok})
+            j = json.loads(body)
+            if j.get("status") == "OK":
+                out[t] = px_from_md(j.get("marketData") or {})
+        except Exception as e:
+            out.setdefault("_errores", []).append(f"{t}: {e}")
+    return out
+
+def prices_data912():
+    out = {}
+    for ep in ("arg_notes", "arg_bonds"):
+        body, _ = http("https://data912.com/live/" + ep)
+        for r in json.loads(body):
+            out[r.get("symbol")] = {"last": r.get("c") or None, "bid": r.get("px_bid") or None, "ask": r.get("px_ask") or None, "close": None}
+    return out
+
+def pick(p):
+    if not p: return None, None
+    if p.get("last"): return p["last"], "último"
+    if p.get("bid") and p.get("ask"): return (p["bid"] + p["ask"]) / 2, "punta media"
+    if p.get("close"): return p["close"], "cierre anterior"
+    return None, None
+
+# ---------------- BCRA ----------------
+def bcra_series(var_id, desde, hasta):
+    url = f"https://api.bcra.gob.ar/estadisticas/v4.0/monetarias/{var_id}?desde={desde}&hasta={hasta}&limit=3000"
+    body, _ = http(url)
+    rows = []
+    def walk(x):
+        if isinstance(x, dict):
+            if "fecha" in x and "valor" in x:
+                rows.append((x["fecha"][:10], float(x["valor"])))
+            else:
+                for v in x.values(): walk(v)
+        elif isinstance(x, list):
+            for v in x: walk(v)
+    walk(json.loads(body))
+    return dict(sorted(rows))
+
+# ---------------- Fechas ----------------
+def habil(d, fer): return d.weekday() < 5 and d.isoformat() not in fer
+def add_habiles(d, n, fer):
+    step = 1 if n >= 0 else -1; k = 0
+    while k < abs(n):
+        d += timedelta(days=step)
+        if habil(d, fer): k += 1
+    return d
+def liquidacion(hoy, fer):
+    if PLAZO.upper() == "CI":
+        return hoy if habil(hoy, fer) else add_habiles(hoy, 1, fer)
+    return add_habiles(hoy, 1, fer)
+
+# ---------------- Cálculo ----------------
+def interp(xs, ys, x):
+    if not xs: return None
+    if x <= xs[0]: return ys[0]
+    if x >= xs[-1]: return ys[-1]
+    for i in range(1, len(xs)):
+        if x <= xs[i]:
+            w = (x - xs[i-1]) / (xs[i] - xs[i-1]); return ys[i-1] + w * (ys[i] - ys[i-1])
+
+def compute():
+    inst = load_inst(); fer = set(inst["feriados"]); hoy = date.today()
+    liq = liquidacion(hoy, fer); liq0 = D(inst["liquidacion_ref"])
+    avisos = []
+    allt = [x["ticker"] for k in ("fija", "cer", "tamar") for x in inst[k]]
+    # precios
+    src = "referencia 4/12/2026"; px = {}
+    if not OFFLINE:
+        if API_URL and API_USER:
+            try:
+                px = prices_1816(allt); src = "1816 (tiempo real)"
+                for e in px.pop("_errores", [])[:5]: avisos.append("1816 " + e)
+            except Exception as e:
+                avisos.append(f"1816 no respondió ({e}); uso data912")
+        if len([t for t in allt if pick(px.get(t))[0]]) < len(allt) // 2:
+            try:
+                d9 = prices_data912()
+                for t in allt:
+                    if not pick(px.get(t))[0] and t in d9: px[t] = d9[t]
+                src = src + " + data912" if src.startswith("1816") else "data912 (con demora)"
+            except Exception as e:
+                avisos.append(f"data912 no respondió ({e})")
+    # BCRA
+    ref0 = add_habiles(liq0, -10, fer); reft = add_habiles(liq, -10, fer)
+    bc = {"cer": None, "cer_fecha": None, "uva": None, "pf30": None, "tamar": None, "tamar_fecha": None, "ipc": None, "ipc_fecha": None}
+    ratio = None
+    if not OFFLINE:
+        try:
+            s = bcra_series(30, (ref0 - timedelta(days=5)).isoformat(), (hoy + timedelta(days=40)).isoformat())
+            if s:
+                f_last = max(s); bc["cer"], bc["cer_fecha"] = s[f_last], f_last
+                a, b = s.get(ref0.isoformat()), s.get(reft.isoformat())
+                if a and b: ratio = b / a
+        except Exception as e:
+            avisos.append(f"BCRA CER no respondió ({e})")
+        for key, vid, dias in (("tamar", 44, 20), ("pf30", 12, 20), ("uva", 31, 10), ("ipc", 27, 120)):
+            try:
+                s = bcra_series(vid, (hoy - timedelta(days=dias)).isoformat(), hoy.isoformat())
+                if s:
+                    f_last = max(s); bc[key] = s[f_last]
+                    if key in ("tamar", "ipc"): bc[key + "_fecha"] = f_last
+            except Exception as e:
+                avisos.append(f"BCRA serie {vid} no respondió ({e})")
+    if ratio is None:
+        ratio = (1.022) ** ((reft - ref0).days / 30.4)
+        if reft != ref0: avisos.append("CER estimado con 2,2% mensual (no pude leer la serie del BCRA)")
+    tamar_hoy = bc["tamar"] or 24.75
+    # CER
+    cer_rows = []
+    for x in inst["cer"]:
+        v = D(x["vence"]); d = (v - liq).days
+        p, ptipo = pick(px.get(x["ticker"]))
+        if not p: p, ptipo = x["precio_ref"], "referencia"
+        if d <= 0: continue
+        vt = 100 * x["k_ref"] * ratio
+        r = ((vt / p) ** (365 / d) - 1) * 100
+        cer_rows.append({"t": x["ticker"], "v": x["vence"], "d": d, "p": p, "pt": ptipo, "vt": vt, "r": r})
+    cer_rows.sort(key=lambda r: r["d"])
+    xs = [r["d"] for r in cer_rows]; ys = [r["r"] for r in cer_rows]
+    # REM TAMAR path
+    path = [(liq, tamar_hoy)] + [(D(a), b) for a, b in inst["rem"]["tamar"]]
+    def tamar_rem(dd):
+        pts = [((d - liq).days, v) for d, v in path]
+        n = max(1, (dd - liq).days); acc = 0
+        for i in range(0, n, 5): acc += interp([p[0] for p in pts], [p[1] for p in pts], i)
+        return acc / len(range(0, n, 5))
+    # Fija
+    fix = []
+    for x in inst["fija"]:
+        v = D(x["vence"]); d = (v - liq).days
+        if d <= 0: continue
+        p, ptipo = pick(px.get(x["ticker"]))
+        if not p: p, ptipo = x["precio_ref"], "referencia"
+        g = x["pago_final"] / p
+        tea = (g ** (365 / d) - 1) * 100; tem = (g ** (30 / d) - 1) * 100
+        tna = (g - 1) * 365 / d * 100; tna_m = ((1 + tea / 100) ** (32 / 365) - 1) * 365 / 32 * 100
+        r = interp(xs, ys, d)
+        be = ((1 + tea / 100) / (1 + r / 100) - 1) * 100 if r is not None else None
+        fix.append({"t": x["ticker"], "v": x["vence"], "d": d, "p": p, "pt": ptipo, "pf": x["pago_final"], "ok": x["verificado"],
+                    "tna": tna, "tem": tem, "tea": tea, "tna_m": tna_m, "r": r,
+                    "be": be, "bem": ((1 + be / 100) ** (1 / 12) - 1) * 100 if be is not None else None,
+                    "ba": ((1 + be / 100) ** (d / 365) - 1) * 100 if be is not None else None,
+                    "tamar_rem": tamar_rem(v)})
+    fxs = [r["d"] for r in fix]; fys = [r["tna_m"] for r in fix]
+    tam = []
+    for x in inst["tamar"]:
+        p, ptipo = pick(px.get(x["ticker"]))
+        row = {"t": x["ticker"], "v": x["vence"], "m": x["margen"], "mf": x.get("margen_fecha"), "tipo": x.get("tipo", "tamar"), "p": p, "pt": ptipo}
+        if x["vence"]:
+            d = (D(x["vence"]) - liq).days; row["d"] = d
+            if d > 0:
+                row["tamar_rem"] = tamar_rem(D(x["vence"]))
+                if x["margen"] is not None:
+                    row["tna_flat"] = tamar_hoy + x["margen"]; row["tna_rem"] = row["tamar_rem"] + x["margen"]
+                if fxs and d <= fxs[-1] * 1.15:
+                    fija = interp(fxs, fys, d); row["fija_tna"] = fija
+                    if x["margen"] is not None: row["tamar_eq"] = fija - x["margen"]
+        tam.append(row)
+    rem = inst["rem"]
+    return {"hora": datetime.now().strftime("%d/%m/%Y %H:%M:%S"), "liq": liq.isoformat(), "fuente_precios": src,
+            "offline": OFFLINE, "avisos": avisos, "bcra": bc, "cer_ratio": ratio, "tamar_hoy": tamar_hoy,
+            "fija": fix, "cer": cer_rows, "tamar": tam, "rem": rem,
+            "calendario": [c for c in inst["calendario"] if c[0] >= hoy.isoformat()]}
+
+# ---------------- Servidor ----------------
+_cache = {"t": 0, "data": None}; _lock = threading.Lock()
+def get_data(force=False):
+    with _lock:
+        if force or not _cache["data"] or time.time() - _cache["t"] > REFRESH - 2:
+            try:
+                _cache["data"] = compute()
+            except Exception as e:
+                d = _cache["data"] or {}
+                d = dict(d, avisos=(d.get("avisos") or []) + [f"Error al calcular: {e}"])
+                _cache["data"] = d
+            _cache["t"] = time.time()
+        return _cache["data"]
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def send(self, body, ctype):
+        self.send_response(200); self.send_header("Content-Type", ctype); self.send_header("Cache-Control", "no-store")
+        self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        if self.path.startswith("/data.json"):
+            self.send(json.dumps(get_data("force" in self.path), ensure_ascii=False).encode(), "application/json; charset=utf-8")
+        elif self.path in ("/", "/index.html"):
+            with open(os.path.join(BASE, "dashboard.html"), "rb") as f: self.send(f.read(), "text/html; charset=utf-8")
+        else:
+            self.send_response(404); self.end_headers()
+
+if __name__ == "__main__":
+    if "--json" in sys.argv:
+        print(json.dumps(compute(), ensure_ascii=False, indent=1)); sys.exit()
+    if "--out" in sys.argv:  # modo web: escribe el JSON que lee la página publicada
+        out = sys.argv[sys.argv.index("--out") + 1]
+        d = compute(); d["generado_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        with open(out, "w", encoding="utf-8") as f: json.dump(d, f, ensure_ascii=False)
+        print("OK", out, "| precios:", d["fuente_precios"], "| avisos:", d["avisos"]); sys.exit()
+    srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+    url = f"http://localhost:{PORT}"
+    print(f"Monitor corriendo en {url}  (Ctrl+C para cortar)")
+    print("Precios:", "1816" if API_URL and API_USER and not OFFLINE else ("referencia" if OFFLINE else "data912"))
+    threading.Timer(1, lambda: webbrowser.open(url)).start()
+    try: srv.serve_forever()
+    except KeyboardInterrupt: pass

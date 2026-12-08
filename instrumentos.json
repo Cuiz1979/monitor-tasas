@@ -1,0 +1,340 @@
+{
+ "_nota": "Datos de cada instrumento. Editable. 'verificado': false = dato que no pude confirmar en una fuente oficial. Precios 'precio_ref' = cierre 4/12/2026, se usan solo si no hay precio en vivo.",
+ "liquidacion_ref": "2026-12-09",
+ "fija": [
+  {
+   "ticker": "T15E7",
+   "vence": "2027-01-15",
+   "pago_final": 161.1,
+   "precio_ref": 157.1,
+   "verificado": true
+  },
+  {
+   "ticker": "S29E7",
+   "vence": "2027-01-29",
+   "pago_final": 111.69,
+   "precio_ref": 107.8,
+   "verificado": true
+  },
+  {
+   "ticker": "S16F7",
+   "vence": "2027-02-16",
+   "pago_final": 105.668,
+   "precio_ref": 100.65,
+   "verificado": false
+  },
+  {
+   "ticker": "S26F7",
+   "vence": "2027-02-26",
+   "pago_final": 108.368,
+   "precio_ref": 102.65,
+   "verificado": false
+  },
+  {
+   "ticker": "T30A7",
+   "vence": "2027-04-30",
+   "pago_final": 157.34,
+   "precio_ref": 141.45,
+   "verificado": true
+  },
+  {
+   "ticker": "T31Y7",
+   "vence": "2027-05-31",
+   "pago_final": 151.56,
+   "precio_ref": 132.84,
+   "verificado": true
+  },
+  {
+   "ticker": "T30J7",
+   "vence": "2027-06-30",
+   "pago_final": 156.04,
+   "precio_ref": 133.19,
+   "verificado": true
+  },
+  {
+   "ticker": "S16L7",
+   "vence": "2027-07-16",
+   "pago_final": 120.443,
+   "precio_ref": 101.2,
+   "verificado": false
+  }
+ ],
+ "_nota_cer": "k_ref = valor técnico / 100 (CER de referencia / CER de emisión) a la liquidación 2026-12-09. Derivado de precio y TIR real publicada (comparatasas/Docta) el 4/12. Se actualiza solo con el CER del BCRA.",
+ "cer": [
+  {
+   "ticker": "X29E7",
+   "vence": "2027-01-29",
+   "k_ref": 1.071645,
+   "precio_ref": 107.151
+  },
+  {
+   "ticker": "TZXM7",
+   "vence": "2027-03-31",
+   "k_ref": 2.418543,
+   "precio_ref": 240.0
+  },
+  {
+   "ticker": "TZXA7",
+   "vence": "2027-04-30",
+   "k_ref": 1.340497,
+   "precio_ref": 132.95
+  },
+  {
+   "ticker": "TZXY7",
+   "vence": "2027-05-31",
+   "k_ref": 1.324667,
+   "precio_ref": 129.95
+  },
+  {
+   "ticker": "TZX27",
+   "vence": "2027-06-30",
+   "k_ref": 4.36092,
+   "precio_ref": 426.5
+  },
+  {
+   "ticker": "TZXS7",
+   "vence": "2027-09-30",
+   "k_ref": 1.20854,
+   "precio_ref": 115.4
+  },
+  {
+   "ticker": "TZXO7",
+   "vence": "2027-10-29",
+   "k_ref": 1.104067,
+   "precio_ref": 104.5
+  },
+  {
+   "ticker": "TZXD7",
+   "vence": "2027-12-15",
+   "k_ref": 3.223946,
+   "precio_ref": 294.45
+  },
+  {
+   "ticker": "TZXM8",
+   "vence": "2028-03-31",
+   "k_ref": 1.204932,
+   "precio_ref": 105.3
+  },
+  {
+   "ticker": "TZX28",
+   "vence": "2028-06-30",
+   "k_ref": 4.361,
+   "precio_ref": 366.65
+  },
+  {
+   "ticker": "TZXS8",
+   "vence": "2028-09-30",
+   "k_ref": 1.208573,
+   "precio_ref": 99.25
+  },
+  {
+   "ticker": "TZXD8",
+   "vence": "2028-12-15",
+   "k_ref": 1.104012,
+   "precio_ref": 88.81
+  }
+ ],
+ "_nota_tamar": "margen = margen de mercado sobre TAMAR (TNA, convención 32/365), foto de la pantalla de 1816 del 7/12/2026 ~13:30. No se actualiza solo: para recalcularlo en vivo hace falta cargar las condiciones de emisión. tipo dual = TAMAR/dólar linked.",
+ "tamar": [
+  {
+   "ticker": "TMF27",
+   "vence": "2027-02-26",
+   "margen": -1.17,
+   "margen_fecha": "2026-12-07",
+   "fuente": "pantalla 1816",
+   "tipo": "tamar"
+  },
+  {
+   "ticker": "M30A7",
+   "vence": "2027-04-30",
+   "margen": 0.13,
+   "margen_fecha": "2026-12-07",
+   "fuente": "pantalla 1816",
+   "tipo": "tamar"
+  },
+  {
+   "ticker": "M10Y7",
+   "vence": "2027-05-10",
+   "margen": 3.46,
+   "margen_fecha": "2026-12-07",
+   "fuente": "pantalla 1816",
+   "tipo": "tamar"
+  },
+  {
+   "ticker": "TML27",
+   "vence": "2027-07-30",
+   "margen": 3.27,
+   "margen_fecha": "2026-12-07",
+   "fuente": "pantalla 1816",
+   "tipo": "tamar"
+  },
+  {
+   "ticker": "TMG27",
+   "vence": "2027-08-31",
+   "margen": 3.55,
+   "margen_fecha": "2026-12-07",
+   "fuente": "pantalla 1816",
+   "tipo": "tamar"
+  },
+  {
+   "ticker": "TMVE8",
+   "vence": "2028-01-31",
+   "margen": 7.2,
+   "margen_fecha": "2026-12-07",
+   "fuente": "pantalla 1816",
+   "tipo": "dual"
+  },
+  {
+   "ticker": "TMF28",
+   "vence": "2028-02-25",
+   "margen": 10.89,
+   "margen_fecha": "2026-12-07",
+   "fuente": "pantalla 1816",
+   "tipo": "tamar"
+  },
+  {
+   "ticker": "TXMJ8",
+   "vence": "2028-06-30",
+   "margen": 9.44,
+   "margen_fecha": "2026-12-07",
+   "fuente": "pantalla 1816",
+   "tipo": "tamar"
+  },
+  {
+   "ticker": "TMG28",
+   "vence": "2028-08-31",
+   "margen": 11.26,
+   "margen_fecha": "2026-12-07",
+   "fuente": "pantalla 1816",
+   "tipo": "tamar"
+  },
+  {
+   "ticker": "TXMD8",
+   "vence": "2028-12-15",
+   "margen": 10.7,
+   "margen_fecha": "2026-12-07",
+   "fuente": "pantalla 1816",
+   "tipo": "tamar"
+  },
+  {
+   "ticker": "TXMJ9",
+   "vence": "2029-06-29",
+   "margen": 10.67,
+   "margen_fecha": "2026-12-07",
+   "fuente": "pantalla 1816",
+   "tipo": "tamar"
+  },
+  {
+   "ticker": "TXMD9",
+   "vence": "2029-12-14",
+   "margen": 10.46,
+   "margen_fecha": "2026-12-07",
+   "fuente": "pantalla 1816",
+   "tipo": "tamar"
+  },
+  {
+   "ticker": "TXMJ0",
+   "vence": "2030-06-28",
+   "margen": 10.45,
+   "margen_fecha": "2026-12-07",
+   "fuente": "pantalla 1816",
+   "tipo": "tamar"
+  }
+ ],
+ "rem": {
+  "_nota": "Actualizar cuando salga cada REM (primeros días hábiles del mes).",
+  "publicado": "2026-12-04",
+  "inflacion_mensual_esperada": 1.8,
+  "inflacion_6m_acumulada": 11.2,
+  "inflacion_12m": 23.5,
+  "tamar": [
+   [
+    "2026-12-31",
+    24.0
+   ],
+   [
+    "2027-12-31",
+    22.5
+   ]
+  ]
+ },
+ "calendario": [
+  [
+   "2026-12-15",
+   "IPC noviembre (INDEC)",
+   "consultoras: 1,6% a 2,1%"
+  ],
+  [
+   "2026-12-17",
+   "Precios mayoristas noviembre (INDEC)",
+   ""
+  ],
+  [
+   "2026-12-21",
+   "EMAE octubre (INDEC)",
+   ""
+  ],
+  [
+   "2027-01-07",
+   "REM diciembre (BCRA)",
+   "fecha estimada"
+  ],
+  [
+   "2027-01-14",
+   "IPC diciembre (INDEC)",
+   ""
+  ],
+  [
+   "2027-02-05",
+   "REM enero (BCRA)",
+   "fecha estimada"
+  ],
+  [
+   "2027-02-12",
+   "IPC enero (INDEC)",
+   ""
+  ],
+  [
+   "2027-03-12",
+   "IPC febrero (INDEC)",
+   ""
+  ],
+  [
+   "2027-04-15",
+   "IPC marzo (INDEC)",
+   ""
+  ],
+  [
+   "2027-05-13",
+   "IPC abril (INDEC)",
+   ""
+  ],
+  [
+   "2027-06-11",
+   "IPC mayo (INDEC)",
+   ""
+  ]
+ ],
+ "_nota_feriados": "Feriados para contar días hábiles. Revisar contra el calendario oficial.",
+ "feriados": [
+  "2026-12-08",
+  "2026-12-25",
+  "2027-01-01",
+  "2027-02-08",
+  "2027-02-09",
+  "2027-03-24",
+  "2027-03-25",
+  "2027-03-26",
+  "2027-04-02",
+  "2027-05-01",
+  "2027-05-25",
+  "2027-06-17",
+  "2027-06-20",
+  "2027-07-09",
+  "2027-08-16",
+  "2027-10-11",
+  "2027-11-22",
+  "2027-12-08",
+  "2027-12-25"
+ ]
+}

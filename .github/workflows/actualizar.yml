@@ -1,0 +1,54 @@
+name: Actualizar monitor
+
+on:
+  schedule:
+    # Cada 10 minutos de 10:00 a 18:59 hora Argentina (13 a 21 UTC), lunes a viernes.
+    - cron: "*/10 13-21 * * 1-5"
+    # Una vez por día a la noche (cierre y fines de semana).
+    - cron: "15 1 * * *"
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      TZ: America/Argentina/Buenos_Aires
+      # Claves de 1816 (opcionales). Se cargan en Settings > Secrets and variables > Actions.
+      MONITOR_API_URL: ${{ secrets.MONITOR_API_URL }}
+      MONITOR_API_USUARIO: ${{ secrets.MONITOR_API_USUARIO }}
+      MONITOR_API_CLAVE: ${{ secrets.MONITOR_API_CLAVE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Bajar precios y calcular
+        run: python monitor.py --out site/data.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+      - name: Mantener activa la tarea programada
+        # GitHub apaga las tareas programadas de repos sin actividad en 60 días. Esto la vuelve a activar.
+        if: github.event.schedule == '15 1 * * *'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/actualizar.yml/enable" || true
