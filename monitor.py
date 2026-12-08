@@ -262,7 +262,11 @@ if __name__ == "__main__":
         out = sys.argv[sys.argv.index("--out") + 1]
         d = compute(); d["generado_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         with open(out, "w", encoding="utf-8") as f: json.dump(d, f, ensure_ascii=False)
-        print("OK", out, "| precios:", d["fuente_precios"], "| avisos:", d["avisos"]); sys.exit()
+        print("OK", out, "| precios:", d["fuente_precios"], "| avisos:", d["avisos"])
+        print("BCRA", d["bcra"], "| ratio CER", round(d["cer_ratio"], 6), "| liq", d["liq"])
+        for r in d["fija"]: print("FIJA", r["t"], r["d"], r["p"], r["pt"], "TEA", round(r["tea"], 2), "real", round(r["r"], 2), "BE", round(r["be"], 2), "BEm", round(r["bem"], 3))
+        for r in d["cer"]: print("CER", r["t"], r["d"], r["p"], r["pt"], "VT", round(r["vt"], 3), "real", round(r["r"], 2))
+        sys.exit()
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     url = f"http://localhost:{PORT}"
     print(f"Monitor corriendo en {url}  (Ctrl+C para cortar)")
