@@ -142,6 +142,19 @@ def _addm(d, k, day):
     import calendar
     return date(y, m, min(day, calendar.monthrange(y, m)[1]))
 
+def hd_flujos(x):
+    """Todos los pagos del bono (fecha, cupón + amortización por 100 VN original)."""
+    v = D(x["vence"]); step = 12 // x["frec"]; fechas = []; k = 0
+    while True:
+        c = _addm(v, -step * k, v.day)
+        if c <= D("2020-09-04"): break
+        fechas.append(c); k += 1
+    fechas.sort(); am = {D(a): p for a, p in x["amort"]}; res = 100.0; out = []
+    for c in fechas:
+        t = next(t for h, t in x["cupones"] if c <= D(h))
+        out.append((c, res * t / 100 / x["frec"] + am.get(c, 0.0))); res -= am.get(c, 0.0)
+    return out
+
 def hd_bono(x, precio, liq):
     """TIR efectiva anual (act/365), duración Macaulay, residual y corrido. Precio limpio por 100 VN original."""
     v = D(x["vence"]); step = 12 // x["frec"]

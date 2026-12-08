@@ -73,6 +73,20 @@ def reconstruir(desde_s):
         try: px[t] = byma(t, desde); print(t, len(px[t]), "días")
         except Exception as e: print(t, "sin histórico:", e)
         time.sleep(0.3)
+    # BYMA ajusta hacia atrás los precios por cada pago (cupón y amortización), como un dividendo.
+    # Para los bonos en dólares hay que deshacer ese ajuste y volver al precio que se operó ese día.
+    fer = set(inst["feriados"])
+    for x in inst.get("hd", []):
+        s = px.get(x["ticker"]) or {}
+        if not s: continue
+        fechas = sorted(s); raw = dict(s); G = 1.0
+        pagos = [(c, a) for c, a in M.hd_flujos(x) if fechas[0] < c.isoformat() <= fechas[-1]]
+        for c, amt in sorted(pagos, reverse=True):
+            cum = [f for f in fechas if M.add_habiles(date.fromisoformat(f), 1, fer) <= c]  # liquida antes o el día del pago
+            if not cum: continue
+            r_before = s[cum[-1]] / G + amt; fk = (r_before - amt) / r_before; G *= fk
+            for f in cum: raw[f] = s[f] / G
+        px[x["ticker"]] = raw
     cer = M.bcra_series(30, (desde - timedelta(days=40)).isoformat(), (date.today() + timedelta(days=45)).isoformat())
     rows = leer(); n = 0
     for f in sorted({f for s in px.values() for f in s}):

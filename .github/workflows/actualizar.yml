@@ -38,8 +38,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Sondeo
-        run: python probe.py || true
       - name: Bajar precios y calcular
         run: python monitor.py --out site/data.json
       - name: Reconstruir histórico (solo la primera vez)
