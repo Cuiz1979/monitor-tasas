@@ -134,12 +134,55 @@ def cer_conocido_hasta(hoy):
         return date(y, m, 15)
     return date(hoy.year, hoy.month, 15)
 
+# ---------------- Bonos en dólares ----------------
+def _addm(d, k, day):
+    y, m = d.year, d.month + k
+    while m > 12: m -= 12; y += 1
+    while m < 1: m += 12; y -= 1
+    import calendar
+    return date(y, m, min(day, calendar.monthrange(y, m)[1]))
+
+def hd_bono(x, precio, liq):
+    """TIR efectiva anual (act/365), duración Macaulay, residual y corrido. Precio limpio por 100 VN original."""
+    v = D(x["vence"]); step = 12 // x["frec"]
+    fechas = []; k = 0
+    while True:
+        c = _addm(v, -step * k, v.day)
+        if c <= D("2020-09-04"): break
+        fechas.append(c); k += 1
+    fechas.sort()
+    am = {D(a): p for a, p in x["amort"]}
+    def tasa(c): return next(t for h, t in x["cupones"] if c <= D(h))
+    res = 100.0; flujos = []; prev = None
+    for c in fechas:
+        cup = res * tasa(c) / 100 / x["frec"]; amo = am.get(c, 0.0)
+        if c > liq: flujos.append((c, cup + amo))
+        elif c <= liq: prev = c
+        res_ant = res; res -= amo
+        if c <= liq: res_liq = res
+    res_liq = 100.0 - sum(p for a, p in am.items() if a <= liq)
+    if not flujos or res_liq <= 0: return None
+    prev = prev or _addm(flujos[0][0], -step, flujos[0][0].day)
+    d360 = (liq.year - prev.year) * 360 + (liq.month - prev.month) * 30 + (min(liq.day, 30) - min(prev.day, 30))
+    corrido = res_liq * tasa(flujos[0][0]) / 100 * d360 / 360
+    sucio = precio + corrido
+    ts = [((c - liq).days / 365, f) for c, f in flujos]
+    def pv(y): return sum(f / (1 + y) ** t for t, f in ts)
+    lo, hi = -0.5, 3.0
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        if pv(mid) > sucio: lo = mid
+        else: hi = mid
+    y = (lo + hi) / 2
+    dur = sum(t * f / (1 + y) ** t for t, f in ts) / pv(y)
+    return {"tir": y * 100, "dur": dur, "md": dur / (1 + y), "residual": res_liq, "corrido": corrido, "paridad": sucio / (res_liq + corrido) * 100 if res_liq else None}
+
 def compute(hist=None):
     """hist = {"hoy": date, "px": {ticker: precio}, "cer": serie CER completa} para recalcular días pasados."""
     inst = load_inst(); fer = set(inst["feriados"]); hoy = hist["hoy"] if hist else date.today()
     liq = liquidacion(hoy, fer); liq0 = D(inst["liquidacion_ref"])
     avisos = []
-    allt = [x["ticker"] for k in ("fija", "cer", "tamar") for x in inst[k]]
+    allt = [x["ticker"] for k in ("fija", "cer", "tamar", "hd") for x in inst.get(k, [])]
     # precios
     src = "referencia 4/12/2026"; px = {}
     if hist:
@@ -260,7 +303,7 @@ def compute(hist=None):
             need = g / (1 + r / 100) ** (d / 365)  # CER(vto-10) / CER(liq-10) que iguala ambas inversiones
             if unk >= 15:
                 ipc = ((need / k_known) ** (30.4 / unk) - 1) * 100
-                row.update(ipc_m=ipc, bem=ipc, ipc_desde=lbl(ipc_mes(cer_last + timedelta(days=1))), ipc_hasta=lbl(ipc_mes(v10)))
+                row.update(ipc_m=ipc, bem=ipc, ipc_desde=lbl(ipc_mes(cer_last + timedelta(days=1))), ipc_hasta=lbl(ipc_mes(v10)), ipc_hasta_key="%d-%02d" % ipc_mes(v10))
     fxs = [r["d"] for r in fix]; fys = [r["tna_m"] for r in fix]
     tam = []
     for x in inst["tamar"]:
@@ -339,8 +382,34 @@ def compute(hist=None):
     H_["fwd_real_TZXD7_TZXD8"], H_["spread_TZXD8_TZXD7"] = par("TZXD7", "TZXD8")
     H_["fwd_real_TZX27_TZX28"], H_["spread_TZX28_TZX27"] = par("TZX27", "TZX28")
     H_["ipc_mes_1"] = mensual[0]["ipc"] if mensual else None
+    # ---- Hard dollar ----
+    hd = []
+    for x in inst.get("hd", []):
+        p, ptipo = pick(px.get(x["ticker"]))
+        if not p: continue
+        try: r_ = hd_bono(x, p, liq)
+        except Exception as e: r_ = None; avisos.append(f"{x['ticker']}: {e}")
+        if r_: hd.append(dict(r_, t=x["ticker"][:-1] if x["ticker"].endswith("D") else x["ticker"], nombre=x["nombre"], ley=x["ley"], v=x["vence"], p=p, pt=ptipo, ok=x.get("verificado", True)))
+    hd.sort(key=lambda r: r["dur"])
+    def fwd_d(a, b): return (((1 + b["tir"] / 100) ** b["dur"] / (1 + a["tir"] / 100) ** a["dur"]) ** (1 / (b["dur"] - a["dur"])) - 1) * 100
+    fw_hd = []
+    for ley in ("local", "NY"):
+        g = [r for r in hd if r["ley"] == ley]
+        for a, b in zip(g, g[1:]):
+            if b["dur"] - a["dur"] > 0.15:
+                fw_hd.append({"de": a["t"], "a": b["t"], "ley": ley, "dur_de": a["dur"], "dur_a": b["dur"], "fwd": fwd_d(a, b), "spread": b["tir"] - a["tir"]})
+    hb = {r["t"]: r for r in hd}
+    def hpair(t1, t2):
+        if t1 in hb and t2 in hb and hb[t2]["dur"] > hb[t1]["dur"]: return fwd_d(hb[t1], hb[t2]), hb[t2]["tir"] - hb[t1]["tir"]
+        return None, None
+    for t in ("AO27", "AO28", "AO29", "GD30", "GD35", "GD38", "GD41"):
+        H_["tir_" + t] = hb[t]["tir"] if t in hb else None
+    H_["fwd_AO27_AO28"], H_["spread_AO28_AO27"] = hpair("AO27", "AO28")
+    H_["fwd_AO28_AO29"], H_["spread_AO29_AO28"] = hpair("AO28", "AO29")
+    H_["fwd_GD30_GD35"], H_["spread_GD35_GD30"] = hpair("GD30", "GD35")
+    H_["spread_AL30_GD30"] = hb["AL30"]["tir"] - hb["GD30"]["tir"] if "AL30" in hb and "GD30" in hb else None
     rem = inst["rem"]
-    return {"fecha": hoy.isoformat(), "mensual": mensual, "fwd_cer": fw_cer, "fwd_fija": fw_fija, "series": H_,"hora": datetime.now().strftime("%d/%m/%Y %H:%M:%S"), "liq": liq.isoformat(), "fuente_precios": src,
+    return {"fecha": hoy.isoformat(), "hd": hd, "fwd_hd": fw_hd, "mensual": mensual, "fwd_cer": fw_cer, "fwd_fija": fw_fija, "series": H_,"hora": datetime.now().strftime("%d/%m/%Y %H:%M:%S"), "liq": liq.isoformat(), "fuente_precios": src,
             "offline": OFFLINE, "avisos": avisos, "bcra": bc, "cer_ratio": ratio, "tamar_hoy": tamar_hoy,
             "fija": fix, "cer": cer_rows, "curva_cer": "ajustada a+b·ln(días), 3m-2a" if fit else "interpolada par a par", "tamar": tam, "rem": rem,
             "calendario": [c for c in inst["calendario"] if c[0] >= hoy.isoformat()]}
@@ -382,6 +451,7 @@ if __name__ == "__main__":
         print("OK", out, "| precios:", d["fuente_precios"], "| avisos:", d["avisos"])
         print("BCRA", d["bcra"], "| ratio CER", round(d["cer_ratio"], 6), "| liq", d["liq"])
         for r in d["fija"]: print("FIJA", r["t"], r["d"], r["p"], r["pt"], "TEA", round(r["tea"], 2), "real", round(r["r"], 2), "par", round(r["r_par"], 2), "BE", round(r["be"], 2), "BEm_cer", round(r["bem_cer"], 3), "IPCm", r["ipc_m"] and round(r["ipc_m"], 3), r.get("ipc_desde"), r.get("ipc_hasta"))
+        for r in d.get("hd", []): print("HD", r["t"], r["p"], "TIR", round(r["tir"], 2), "dur", round(r["dur"], 2), "res", r["residual"], "corr", round(r["corrido"], 3))
         for r in d["cer"]: print("CER", r["t"], r["d"], r["p"], r["pt"], "VT", round(r["vt"], 3), "real", round(r["r"], 2), "fit", r["r_fit"] and round(r["r_fit"], 2))
         sys.exit()
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)

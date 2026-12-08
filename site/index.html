@@ -59,9 +59,9 @@ button{font:600 14px Manrope,sans-serif;min-height:36px;padding:6px 12px;border-
   <h1 id="titulo">Monitor tasa fija vs CER vs TAMAR</h1>
   <p class="sub" id="bajada"></p>
   <div class="kpis" id="kpis"></div>
-  <h2>Inflación implícita mensual por vencimiento</h2>
+  <h2>Inflación implícita por mes de IPC</h2>
   <div class="fig" id="fig"><svg id="chart" role="img" aria-label="Inflación implícita mensual por vencimiento versus REM"></svg><div class="tip" id="tip"></div></div>
-  <div class="legend"><span><i style="background:var(--fix)"></i>Implícita (fija vs CER)</span><span><i style="background:var(--y)"></i>REM, inflación mensual esperada</span><span><i style="background:var(--mut)"></i>Último IPC</span></div>
+  <div class="legend"><span><i style="background:var(--fix)"></i>Implícita mes a mes (= tabla "mes a mes")</span><span><i style="background:var(--bg);border:2px solid var(--cer)"></i>Promedio hasta cada LECAP (= columna "IPC implícito mensual")</span><span><i style="background:var(--y)"></i>REM</span><span><i style="background:var(--mut)"></i>Último IPC</span></div>
   <p class="note">El CER se arma con la inflación de hace ~1 mes y los bonos ajustan con 10 días hábiles de rezago: la implícita a un plazo cubre aproximadamente la inflación desde el mes pasado hasta un mes antes del vencimiento.</p>
 </section>
 
@@ -80,6 +80,16 @@ button{font:600 14px Manrope,sans-serif;min-height:36px;padding:6px 12px;border-
   </div>
 </section>
 
+<section class="band" id="hd">
+  <h2>Bonos en dólares: curva y forwards</h2>
+  <p class="sub" id="hdkey"></p>
+  <div class="two">
+    <div><div class="scroll"><table id="thd"></table></div></div>
+    <div><div class="scroll"><table id="tfhd"></table></div></div>
+  </div>
+  <p class="note">Precios en dólar MEP (símbolos con D) de data912. TIR efectiva anual sobre precio limpio + interés corrido, liquidación T+1. Forward entre dos bonos = ((1+TIR₂)^dur₂ / (1+TIR₁)^dur₁)^(1/(dur₂−dur₁)) − 1, con duración Macaulay. * = fechas de pago supuestas, verificalas con el prospecto.</p>
+</section>
+
 <section class="band" id="hist">
   <h2>Histórico y estadística</h2>
   <p class="sub" id="histsub">Cargando histórico…</p>
@@ -93,7 +103,7 @@ button{font:600 14px Manrope,sans-serif;min-height:36px;padding:6px 12px;border-
 <section class="band" id="fija">
   <h2>Tasa fija e inflación de equilibrio</h2>
   <div class="scroll"><table id="tf"></table></div>
-  <p class="note">TEA = (pago final / precio)^(365/días) − 1. Implícita = (1+TEA)/(1+TIR real CER interpolada al mismo plazo) − 1. * = pago final no verificado en fuente oficial (revisalo en instrumentos.json).</p>
+  <p class="note">TEA = (pago final / precio)^(365/días) − 1. Implícita CER = (1+TEA)/(1+TIR real CER de la curva ajustada al mismo plazo) − 1. IPC implícito mensual = lo mismo, pero sin el CER ya publicado y corrido por el rezago del CER: es el promedio mensual de los meses de IPC indicados. * = pago final no verificado en fuente oficial (revisalo en instrumentos.json).</p>
 </section>
 
 <section class="band" id="tamar">
@@ -146,22 +156,28 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const fd=s=>s?s.slice(8,10)+'/'+s.slice(5,7)+'/'+s.slice(2,4):'—';
 let D=null,pfInit=false;
 const s=$('chart'),tip=$('tip');
-function draw(){if(!D)return;const fix=D.fija.filter(r=>r.bem!=null);if(!fix.length)return;
- const W=s.clientWidth,H=s.clientHeight,m={l:46,r:16,t:16,b:40},sm=W<520;
- const REM=D.rem.inflacion_mensual_esperada,IPC=D.bcra.ipc;
- const vals=fix.map(r=>r.bem).concat([REM,IPC||REM]);
- const y0=Math.floor((Math.min(...vals)-0.15)*10)/10,y1=Math.ceil((Math.max(...vals)+0.15)*10)/10,x1=Math.max(...fix.map(r=>r.d))*1.08;
- const X=d=>m.l+d/x1*(W-m.l-m.r),Y=v=>m.t+(y1-v)/(y1-y0)*(H-m.t-m.b);
- let g='';const st=(y1-y0)>1?0.5:0.2;
+function draw(){if(!D)return;const mm=D.mensual||[];const fix=D.fija.filter(r=>r.ipc_m!=null&&r.ipc_hasta_key);if(!mm.length&&!fix.length)return;
+ const W=s.clientWidth,H=s.clientHeight,m={l:46,r:16,t:22,b:34},sm=W<520;
+ const REM=D.rem.inflacion_mensual_esperada,RM=D.rem.mensual||{},IPC=D.bcra.ipc;
+ const keys=[...new Set(mm.map(r=>r.mes).concat(fix.map(r=>r.ipc_hasta_key)))].sort();
+ const lab=k=>{const M=['ene','feb','mar','abr','may','jun','jul','ago','sept','oct','nov','dic'];return M[+k.slice(5,7)-1]+'-'+k.slice(2,4)};
+ const remv=keys.map(k=>RM[k]).filter(v=>v!=null);
+ const vals=mm.map(r=>r.ipc).concat(fix.map(r=>r.ipc_m),remv.length?remv:[REM]);
+ const y0=Math.floor((Math.min(...vals)-0.15)*10)/10,y1=Math.ceil((Math.max(...vals)+0.15)*10)/10;
+ const n=Math.max(keys.length-1,1),X=k=>m.l+(keys.indexOf(k)+0.5)/(n+1)*(W-m.l-m.r),Y=v=>m.t+(y1-v)/(y1-y0)*(H-m.t-m.b);
+ let g='';const st=(y1-y0)>1.2?0.5:0.2;
  for(let v=y0;v<=y1+1e-9;v+=st){g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${m.l-8}" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="var(--mut)">${f(v,1)}%</text>`}
- const sx=sm?90:30;for(let d=0;d<=x1;d+=sx){g+=`<text x="${X(d)}" y="${H-m.b+18}" text-anchor="middle" font-size="12" fill="var(--mut)">${d}</text>`}
- g+=`<text x="${(W+m.l)/2}" y="${H-4}" text-anchor="middle" font-size="12" fill="var(--mut)">días al vencimiento</text>`;
- if(IPC){g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(IPC)}" y2="${Y(IPC)}" stroke="var(--mut)" stroke-dasharray="4 4"/><text x="${W-m.r}" y="${Y(IPC)-7}" text-anchor="end" font-size="12" fill="var(--mut)">IPC ${f(IPC,1)}%</text>`}
- g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(REM)}" y2="${Y(REM)}" stroke="var(--y)" stroke-width="3"/><text x="${W-m.r}" y="${Y(REM)+18}" text-anchor="end" font-size="12" font-weight="700" fill="var(--ink)">REM ${f(REM,1)}%</text>`;
- g+=`<polyline fill="none" stroke="var(--fix)" stroke-width="2" points="${fix.map(r=>X(r.d)+','+Y(r.bem)).join(' ')}"/>`;
- g+=fix.map((r,i)=>`<circle data-i="${i}" cx="${X(r.d)}" cy="${Y(r.bem)}" r="${sm?5:6}" fill="var(--fix)" stroke="var(--bg)" stroke-width="2"/>`+(sm&&i%2?'':`<text x="${X(r.d)}" y="${Y(r.bem)-11}" text-anchor="middle" font-size="11" fill="var(--mut)">${esc(r.t)}</text>`)).join('');
+ keys.forEach((k,i)=>{if(!sm||i%2==0)g+=`<text x="${X(k)}" y="${H-m.b+18}" text-anchor="middle" font-size="12" fill="var(--mut)">${lab(k)}</text>`});
+ g+=`<text x="${(W+m.l)/2}" y="${H-2}" text-anchor="middle" font-size="12" fill="var(--mut)">mes de IPC</text>`;
+ if(IPC){g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(IPC)}" y2="${Y(IPC)}" stroke="var(--mut)" stroke-dasharray="4 4"/><text x="${W-m.r}" y="${Y(IPC)-7}" text-anchor="end" font-size="12" fill="var(--mut)">último IPC ${f(IPC,1)}%</text>`}
+ const rk=keys.filter(k=>RM[k]!=null);
+ if(rk.length){g+=`<polyline fill="none" stroke="var(--y)" stroke-width="3" points="${rk.map(k=>X(k)+','+Y(RM[k])).join(' ')}"/>`+rk.map(k=>`<circle cx="${X(k)}" cy="${Y(RM[k])}" r="4" fill="var(--y)"/>`).join('')}
+ else{g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(REM)}" y2="${Y(REM)}" stroke="var(--y)" stroke-width="3"/>`}
+ g+=fix.map((r,i)=>`<circle data-t="f" data-i="${i}" cx="${X(r.ipc_hasta_key)}" cy="${Y(r.ipc_m)}" r="${sm?4:5}" fill="var(--bg)" stroke="var(--cer)" stroke-width="2"/>`+(sm?'':`<text x="${X(r.ipc_hasta_key)+8}" y="${Y(r.ipc_m)+4}" font-size="10" fill="var(--mut)">${esc(r.t)}</text>`)).join('');
+ if(mm.length){g+=`<polyline fill="none" stroke="var(--fix)" stroke-width="2.5" points="${mm.map(r=>X(r.mes)+','+Y(r.ipc)).join(' ')}"/>`;
+  g+=mm.map((r,i)=>`<circle data-t="m" data-i="${i}" cx="${X(r.mes)}" cy="${Y(r.ipc)}" r="${sm?5:6}" fill="var(--fix)" stroke="var(--bg)" stroke-width="2"/><text x="${X(r.mes)}" y="${Y(r.ipc)-11}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--fix)">${f(r.ipc,1)}</text>`).join('')}
  s.innerHTML=g;
- s.querySelectorAll('circle').forEach(c=>{const r=fix[+c.dataset.i];const show=()=>{tip.textContent=`${r.t}: ${f(r.bem)}% mensual · ${f(r.ba)}% acumulado`;tip.style.opacity=1;tip.style.left=Math.max(4,Math.min(+c.getAttribute('cx')+10,W-tip.offsetWidth-4))+'px';tip.style.top=(+c.getAttribute('cy')+12)+'px'};c.addEventListener('mouseenter',show);c.addEventListener('click',show);c.addEventListener('mouseleave',()=>tip.style.opacity=0)});
+ s.querySelectorAll('circle[data-t]').forEach(c=>{const mo=c.dataset.t==='m',r=(mo?mm:fix)[+c.dataset.i];const show=()=>{tip.textContent=mo?`${r.lbl}: ${f(r.ipc)}% (mes a mes)${r.rem!=null?' · REM '+f(r.rem,1)+'%':''}`:`${r.t}: ${f(r.ipc_m)}% promedio mensual, ${r.ipc_desde} a ${r.ipc_hasta}`;tip.style.opacity=1;tip.style.left=Math.max(4,Math.min(+c.getAttribute('cx')+10,W-tip.offsetWidth-4))+'px';tip.style.top=(+c.getAttribute('cy')+12)+'px'};c.addEventListener('mouseenter',show);c.addEventListener('click',show);c.addEventListener('mouseleave',()=>tip.style.opacity=0)});
 }
 const ro=new ResizeObserver(draw);ro.observe(s);
 
@@ -170,10 +186,10 @@ function render(){
  $('estado').textContent=`Precios: ${D.fuente_precios} · actualizado ${D.hora} · liquidación ${fd(D.liq)}`;
  $('avisos').innerHTML=(D.avisos||[]).map(a=>'⚠ '+esc(a)).join('<br>');
  const ok=fix.filter(r=>r.bem!=null);
- const avg=ok.length?ok.reduce((a,r)=>a+r.bem,0)/ok.length:null;
+ const S6=(D.series||{}).ipc_impl_6m;const avg=S6!=null?S6:(ok.length?ok.reduce((a,r)=>a+r.bem,0)/ok.length:null);const rem6=rem.inflacion_6m_acumulada!=null?(Math.pow(1+rem.inflacion_6m_acumulada/100,1/6)-1)*100:rem.inflacion_mensual_esperada;
  const six=ok.reduce((a,r)=>!a||Math.abs(r.d-182)<Math.abs(a.d-182)?r:a,null);
- const dif=avg!=null?avg-rem.inflacion_mensual_esperada:null;
- $('titulo').textContent=avg==null?'Monitor tasa fija vs CER vs TAMAR':`El mercado pricea ${f(avg,1)}% mensual de inflación; el REM espera ${f(rem.inflacion_mensual_esperada,1)}%`;
+ const dif=avg!=null?avg-rem6:null;
+ $('titulo').textContent=avg==null?'Monitor tasa fija vs CER vs TAMAR':`El mercado descuenta ${f(avg,1)}% mensual de inflación para los próximos 6 meses; el REM espera ${f(rem6,1)}%`;
  $('bajada').textContent=dif==null?'':(dif>0?`La tasa fija le gana al CER si la inflación queda por debajo de ~${f(avg,1)}% por mes. Eso está ${f(dif,1)} puntos por encima del REM: si el REM acierta, conviene la fija.`:`La implícita está por debajo del REM: si el REM acierta, conviene CER.`);
  const k=[[six?f(six.ba,1)+'%':'—',six?`inflación implícita acumulada hasta ${fd(six.v)} (${six.t})`:'',1],[six?f(six.bem,2)+'%':'—','implícita mensual a ~6 meses'],[f(rem.inflacion_mensual_esperada,1)+'%',`REM (publicado ${fd(rem.publicado)}), mensual`],[f(b.ipc,1)+'%',`último IPC (${b.ipc_fecha?fd(b.ipc_fecha):'—'})`],[f(b.cer,4),`CER al ${fd(b.cer_fecha)}`],[f(D.tamar_hoy,2)+'%',`TAMAR privados ${b.tamar_fecha?'al '+fd(b.tamar_fecha):'(sin dato BCRA)'}`]];
  $('kpis').innerHTML=k.map(x=>`<div class="k${x[2]?' hl':''}"><b>${esc(x[0])}</b><span>${esc(x[1])}</span></div>`).join('');
@@ -194,6 +210,10 @@ function render(){
  const ft=(rows,tit,col)=>`<thead><tr><th class="l">${tit}</th><th>Desde</th><th>Hasta</th><th>${col}</th><th>Spread TIR</th></tr></thead><tbody>`+rows.map(r=>`<tr><td class="l"><b>${esc(r.de)} → ${esc(r.a)}</b></td><td>${fd(r.desde)}</td><td>${fd(r.hasta)}</td><td><b>${f(r.fwd)}%</b></td><td>${(r.spread>0?'+':'')+f(r.spread)} pp</td></tr>`).join('')+'</tbody>';
  $('tfc').innerHTML=ft(D.fwd_cer||[],'CER (real)','Forward real');
  $('tff').innerHTML=ft(D.fwd_fija||[],'Tasa fija (TEA)','Forward TEA');
+ const HD=D.hd||[];
+ $('hdkey').innerHTML=S.fwd_AO27_AO28!=null?`Forward AO27 → AO28: <b>${f(S.fwd_AO27_AO28,1)}%</b> en dólares · TIR AO27 ${f(S.tir_AO27,1)}% vs AO28 ${f(S.tir_AO28,1)}% (spread ${f(S.spread_AO28_AO27,1)} pp). Es la tasa que el mercado pide por cruzar de fines de 2027 a fines de 2028.`:'';
+ $('thd').innerHTML='<thead><tr><th class="l">Bono</th><th class="l">Ley</th><th>Vence</th><th>Precio</th><th>TIR</th><th>Duración</th><th>Paridad</th></tr></thead><tbody>'+HD.map(r=>`<tr><td class="l"><b>${esc(r.t)}</b>${r.ok?'':'*'}</td><td class="l g">${esc(r.ley)}</td><td>${fd(r.v)}</td><td>${f(r.p)}</td><td><b>${f(r.tir)}%</b></td><td>${f(r.dur)}</td><td>${f(r.paridad,1)}%</td></tr>`).join('')+'</tbody>';
+ $('tfhd').innerHTML='<thead><tr><th class="l">Tramo</th><th class="l">Ley</th><th>Duración</th><th>Forward</th><th>Spread TIR</th></tr></thead><tbody>'+(D.fwd_hd||[]).map(r=>`<tr><td class="l"><b>${esc(r.de)} → ${esc(r.a)}</b></td><td class="l g">${esc(r.ley)}</td><td>${f(r.dur_de,1)} → ${f(r.dur_a,1)}</td><td><b>${f(r.fwd)}%</b></td><td>${(r.spread>0?'+':'')+f(r.spread)} pp</td></tr>`).join('')+'</tbody>';
  renderHist();
 }
 let HI=null,hsel='ipc_impl_6m';

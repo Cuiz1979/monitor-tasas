@@ -12,7 +12,9 @@ import monitor as M
 BASE = os.path.dirname(os.path.abspath(__file__))
 CSV = os.path.join(BASE, "data", "historico.csv")
 SERIES = ["ipc_impl_3m", "ipc_impl_6m", "ipc_mes_1", "tea_fija_3m", "tea_fija_6m", "real_cer_6m", "real_cer_1a", "real_cer_2a",
-          "fwd_real_1a1a", "fwd_real_TZXD7_TZXD8", "spread_TZXD8_TZXD7", "fwd_real_TZX27_TZX28", "spread_TZX28_TZX27"]
+          "fwd_real_1a1a", "fwd_real_TZXD7_TZXD8", "spread_TZXD8_TZXD7", "fwd_real_TZX27_TZX28", "spread_TZX28_TZX27",
+          "tir_AO27", "tir_AO28", "tir_AO29", "fwd_AO27_AO28", "spread_AO28_AO27", "fwd_AO28_AO29", "spread_AO29_AO28",
+          "tir_GD30", "tir_GD35", "tir_GD38", "tir_GD41", "fwd_GD30_GD35", "spread_GD35_GD30", "spread_AL30_GD30"]
 NOMBRES = {
     "ipc_impl_3m": "IPC implícito mensual, promedio 3 meses", "ipc_impl_6m": "IPC implícito mensual, promedio 6 meses",
     "ipc_mes_1": "IPC implícito del primer mes no conocido", "tea_fija_3m": "TEA tasa fija a 3 meses (curva)",
@@ -21,6 +23,12 @@ NOMBRES = {
     "fwd_real_1a1a": "Forward real CER 1 año dentro de 1 año (curva)",
     "fwd_real_TZXD7_TZXD8": "Forward real dic-27 a dic-28 (TZXD7 → TZXD8)", "spread_TZXD8_TZXD7": "Spread TIR TZXD8 − TZXD7 (pp)",
     "fwd_real_TZX27_TZX28": "Forward real jun-27 a jun-28 (TZX27 → TZX28)", "spread_TZX28_TZX27": "Spread TIR TZX28 − TZX27 (pp)",
+    "tir_AO27": "TIR AO27 (USD)", "tir_AO28": "TIR AO28 (USD)", "tir_AO29": "TIR AO29 (USD)",
+    "fwd_AO27_AO28": "Forward USD AO27 → AO28", "spread_AO28_AO27": "Spread TIR AO28 − AO27 (pp)",
+    "fwd_AO28_AO29": "Forward USD AO28 → AO29", "spread_AO29_AO28": "Spread TIR AO29 − AO28 (pp)",
+    "tir_GD30": "TIR GD30", "tir_GD35": "TIR GD35", "tir_GD38": "TIR GD38", "tir_GD41": "TIR GD41",
+    "fwd_GD30_GD35": "Forward USD GD30 → GD35", "spread_GD35_GD30": "Spread TIR GD35 − GD30 (pp)",
+    "spread_AL30_GD30": "Spread ley local − NY: AL30 − GD30 (pp)",
 }
 
 def leer():
@@ -59,7 +67,7 @@ def byma(ticker, desde):
 
 def reconstruir(desde_s):
     desde = date.fromisoformat(desde_s); inst = M.load_inst()
-    tick = [x["ticker"] for k in ("fija", "cer") for x in inst[k]]
+    tick = [x["ticker"] for k in ("fija", "cer", "hd") for x in inst.get(k, [])]
     px = {}
     for t in tick:
         try: px[t] = byma(t, desde); print(t, len(px[t]), "días")
