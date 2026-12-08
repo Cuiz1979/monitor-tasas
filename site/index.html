@@ -65,6 +65,31 @@ button{font:600 14px Manrope,sans-serif;min-height:36px;padding:6px 12px;border-
   <p class="note">El CER se arma con la inflación de hace ~1 mes y los bonos ajustan con 10 días hábiles de rezago: la implícita a un plazo cubre aproximadamente la inflación desde el mes pasado hasta un mes antes del vencimiento.</p>
 </section>
 
+<section class="band two" id="mensual">
+  <div>
+    <h2>Inflación implícita mes a mes</h2>
+    <div class="scroll"><table id="tmes"></table></div>
+    <p class="note">Mes de IPC que el mercado descuenta, sacado de las curvas ajustadas de tasa fija y CER (como la tabla de 1816). Ya descuenta el CER publicado y el rezago del CER. Es una estimación: los meses sueltos son más sensibles a la forma de las curvas que el promedio.</p>
+  </div>
+  <div>
+    <h2>Tasas forward</h2>
+    <p class="sub" id="fwdkey"></p>
+    <div class="scroll"><table id="tfc"></table></div>
+    <div class="scroll"><table id="tff" style="margin-top:18px"></table></div>
+    <p class="note">Forward = tasa que iguala invertir hasta el bono largo con invertir hasta el corto y renovar. Spread = diferencia de TIR entre ambos.</p>
+  </div>
+</section>
+
+<section class="band" id="hist">
+  <h2>Histórico y estadística</h2>
+  <p class="sub" id="histsub">Cargando histórico…</p>
+  <div class="scroll"><table id="thist"></table></div>
+  <h2 style="margin-top:22px" id="histtit"></h2>
+  <div class="fig" id="hfig" style="min-height:280px"><svg id="hchart" role="img" aria-label="Serie histórica con media y desvío"></svg></div>
+  <div class="legend"><span><i style="background:var(--fix)"></i>Serie diaria</span><span><i style="background:var(--y)"></i>Media</span><span><i style="background:var(--line)"></i>Media ± 1 desvío</span></div>
+  <p class="note">Tocá una fila para ver su gráfico. z-score = (último − media) / desvío: más de +2 o menos de −2 es un valor poco habitual. Los días anteriores al 8/12/2026 están reconstruidos con cierres de BYMA de los bonos que hoy están en el monitor, así que el tramo más viejo tiene menos instrumentos.</p>
+</section>
+
 <section class="band" id="fija">
   <h2>Tasa fija e inflación de equilibrio</h2>
   <div class="scroll"><table id="tf"></table></div>
@@ -162,7 +187,33 @@ function render(){
  if(!pfInit){pfInit=true;let sv=null;try{sv=JSON.parse(localStorage.getItem('pfcalc')||'null')}catch(e){}
   $('tna').value=sv?.tna??(b.pf30??21.67);$('exp').value=sv?.exp??rem.inflacion_6m_acumulada;if(sv?.dias)$('dias').value=sv.dias;if(sv?.adic!=null)$('adic').value=sv.adic;calc()}
  draw();
+ const mm=D.mensual||[];
+ $('tmes').innerHTML='<thead><tr><th>Mes de IPC</th><th>Implícita m/m</th><th>REM</th><th>Diferencia</th></tr></thead><tbody>'+(mm.length?mm.map(r=>`<tr><td>${esc(r.lbl)}</td><td><b>${f(r.ipc,1)}%</b></td><td>${r.rem!=null?f(r.rem,1)+'%':'—'}</td><td>${r.rem!=null?(r.ipc-r.rem>0?'+':'')+f(r.ipc-r.rem,1)+' pp':''}</td></tr>`).join(''):'<tr><td colspan="4">Sin datos del CER del BCRA en esta corrida.</td></tr>')+'</tbody>';
+ const S=D.series||{};
+ $('fwdkey').innerHTML=S.fwd_real_TZXD7_TZXD8!=null?`Forward real CER dic-27 → dic-28: <b>${f(S.fwd_real_TZXD7_TZXD8)}%</b> · spread TZXD8 − TZXD7: <b>${f(S.spread_TZXD8_TZXD7)} pp</b>`:'';
+ const ft=(rows,tit,col)=>`<thead><tr><th class="l">${tit}</th><th>Desde</th><th>Hasta</th><th>${col}</th><th>Spread TIR</th></tr></thead><tbody>`+rows.map(r=>`<tr><td class="l"><b>${esc(r.de)} → ${esc(r.a)}</b></td><td>${fd(r.desde)}</td><td>${fd(r.hasta)}</td><td><b>${f(r.fwd)}%</b></td><td>${(r.spread>0?'+':'')+f(r.spread)} pp</td></tr>`).join('')+'</tbody>';
+ $('tfc').innerHTML=ft(D.fwd_cer||[],'CER (real)','Forward real');
+ $('tff').innerHTML=ft(D.fwd_fija||[],'Tasa fija (TEA)','Forward TEA');
+ renderHist();
 }
+let HI=null,hsel='ipc_impl_6m';
+async function loadHist(){try{const r=await fetch('historico.json?t='+Date.now(),{cache:'no-store'});HI=await r.json();renderHist()}catch(e){$('histsub').textContent='Todavía no hay histórico publicado.'}}
+function renderHist(){if(!HI||!D)return;const S=D.series||{};const keys=Object.keys(HI.series);
+ $('histsub').textContent=`${HI.fechas.length} días hábiles, del ${fd(HI.fechas[0])} al ${fd(HI.fechas[HI.fechas.length-1])}. "Ahora" es el valor de esta actualización; las estadísticas usan un dato por día (cierre).`;
+ $('thist').innerHTML='<thead><tr><th class="l">Serie</th><th>Ahora</th><th>Media</th><th>Desvío</th><th>z-score</th><th>Mínimo</th><th>Máximo</th><th>Días</th></tr></thead><tbody>'+keys.map(k=>{const x=HI.series[k],st=x.stats,now=S[k];const z=st&&now!=null&&st.desvio>0?(now-st.media)/st.desvio:null;
+  return `<tr data-k="${esc(k)}" style="cursor:pointer${k===hsel?';background:var(--card)':''}"><td class="l">${esc(x.nombre)}</td><td><b>${f(now)}</b></td><td>${st?f(st.media):'—'}</td><td>${st?f(st.desvio):'—'}</td><td>${z!=null?`<b>${(z>0?'+':'')+f(z,1)}</b>`:'—'}</td><td>${st?f(st.min):'—'}</td><td>${st?f(st.max):'—'}</td><td>${st?st.n:0}</td></tr>`}).join('')+'</tbody>';
+ $('thist').querySelectorAll('tr[data-k]').forEach(tr=>tr.addEventListener('click',()=>{hsel=tr.dataset.k;renderHist()}));
+ drawHist()}
+function drawHist(){const sv=$('hchart'),x=HI.series[hsel];if(!x)return;$('histtit').textContent=x.nombre;
+ const pts=HI.fechas.map((d,i)=>[i,x.valores[i]]).filter(p=>p[1]!=null);const W=sv.clientWidth||800,H=sv.clientHeight||280,L=46,R=12,T=12,B=26;
+ if(pts.length<2){sv.innerHTML=`<text x="${L}" y="40" fill="var(--mut)" font-size="13">Pocos datos todavía.</text>`;return}
+ const st=x.stats,ys=pts.map(p=>p[1]).concat(st?[st.media-st.desvio,st.media+st.desvio]:[]);let y0=Math.min(...ys),y1=Math.max(...ys);const pad=(y1-y0)*.08||.1;y0-=pad;y1+=pad;
+ const n=HI.fechas.length-1||1,X=i=>L+(W-L-R)*i/n,Y=v=>T+(H-T-B)*(1-(v-y0)/(y1-y0));
+ let g='';for(let k=0;k<=4;k++){const v=y0+(y1-y0)*k/4;g+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="var(--mut)">${f(v,1)}</text>`}
+ for(let k=0;k<=4;k++){const i=Math.round(n*k/4);g+=`<text x="${X(i)}" y="${H-6}" text-anchor="${k==0?'start':k==4?'end':'middle'}" font-size="11" fill="var(--mut)">${fd(HI.fechas[i])}</text>`}
+ if(st){g+=`<rect x="${L}" width="${W-L-R}" y="${Y(st.media+st.desvio)}" height="${Y(st.media-st.desvio)-Y(st.media+st.desvio)}" fill="var(--line)" opacity=".6"/><line x1="${L}" x2="${W-R}" y1="${Y(st.media)}" y2="${Y(st.media)}" stroke="var(--y)" stroke-width="2"/>`}
+ g+=`<polyline fill="none" stroke="var(--fix)" stroke-width="2" points="${pts.map(p=>X(p[0])+','+Y(p[1])).join(' ')}"/>`;
+ sv.innerHTML=g}
 const ids=['tna','dias','adic','exp'],out=$('out');
 function calc(){const v={};ids.forEach(k=>v[k]=parseFloat($(k).value));try{localStorage.setItem('pfcalc',JSON.stringify(v))}catch(e){}
  if(!(v.dias>0)||isNaN(v.tna)){out.textContent='Completá TNA y plazo.';return}
@@ -172,7 +223,7 @@ function calc(){const v={};ids.forEach(k=>v[k]=parseFloat($(k).value));try{local
 $('f').addEventListener('input',calc);$('f').addEventListener('submit',e=>e.preventDefault());
 async function load(force){try{const r=await fetch('data.json?t='+Date.now(),{cache:'no-store'});D=await r.json();render()}catch(e){$('estado').textContent='No pude leer los datos. Probá recargar en un minuto.'}}
 $('upd').addEventListener('click',()=>load(true));
-load(false);const timer=setInterval(()=>load(false),120000);
+load(false);loadHist();const timer=setInterval(()=>load(false),120000);
 }
 </script>
 </body>

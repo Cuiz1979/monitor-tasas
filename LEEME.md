@@ -11,6 +11,7 @@ y una vez por noche. Se abre desde cualquier navegador con el link de GitHub Pag
 - `monitor.py`: baja precios y datos del BCRA, calcula y escribe `site/data.json`.
 - `site/index.html`: la página. Lee `data.json` y se refresca cada 2 minutos.
 - `.github/workflows/actualizar.yml`: la tarea automática que corre `monitor.py` y publica la página.
+- `historia.py`: guarda el cierre de cada día en `data/historico.csv` y calcula media, desvío y z-score (`site/historico.json`). La primera vez reconstruye desde el 1/6/2026 con cierres de BYMA y el CER del BCRA.
 
 ## Tareas de mantenimiento
 - **Actualizar el REM, una LECAP nueva o un feriado:** editá `instrumentos.json` desde la web de GitHub

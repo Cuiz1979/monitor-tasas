@@ -11,7 +11,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
   actions: write
@@ -38,10 +38,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Sondeo
-        run: python probe.py || true
       - name: Bajar precios y calcular
         run: python monitor.py --out site/data.json
+      - name: Reconstruir histórico (solo la primera vez)
+        if: hashFiles('data/historico.csv') == ''
+        run: python historia.py reconstruir 2026-06-01
+      - name: Guardar el cierre del día
+        # La corrida de la noche (22:15 hora Argentina) guarda el dato del día.
+        if: github.event.schedule == '15 1 * * *' || github.event_name == 'workflow_dispatch'
+        run: python historia.py guardar site/data.json
+      - name: Estadísticas del histórico
+        run: python historia.py stats
+      - name: Subir histórico al repo
+        run: |
+          if [ -n "$(git status --porcelain data/)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data/historico.csv
+            git commit -m "Histórico $(date +%F)"
+            git push
+          fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

@@ -127,14 +127,24 @@ def interp(xs, ys, x):
         if x <= xs[i]:
             w = (x - xs[i-1]) / (xs[i] - xs[i-1]); return ys[i-1] + w * (ys[i] - ys[i-1])
 
-def compute():
-    inst = load_inst(); fer = set(inst["feriados"]); hoy = date.today()
+def cer_conocido_hasta(hoy):
+    # El INDEC publica el IPC a mitad de mes; con eso el BCRA fija el CER hasta el 15 del mes siguiente.
+    if hoy.day >= 15:
+        y, m = (hoy.year, hoy.month + 1) if hoy.month < 12 else (hoy.year + 1, 1)
+        return date(y, m, 15)
+    return date(hoy.year, hoy.month, 15)
+
+def compute(hist=None):
+    """hist = {"hoy": date, "px": {ticker: precio}, "cer": serie CER completa} para recalcular días pasados."""
+    inst = load_inst(); fer = set(inst["feriados"]); hoy = hist["hoy"] if hist else date.today()
     liq = liquidacion(hoy, fer); liq0 = D(inst["liquidacion_ref"])
     avisos = []
     allt = [x["ticker"] for k in ("fija", "cer", "tamar") for x in inst[k]]
     # precios
     src = "referencia 4/12/2026"; px = {}
-    if not OFFLINE:
+    if hist:
+        px = {t: {"last": p} for t, p in hist["px"].items()}; src = "cierre BYMA"
+    elif not OFFLINE:
         if API_URL and API_USER:
             try:
                 px = prices_1816(allt); src = "1816 (tiempo real)"
@@ -153,7 +163,14 @@ def compute():
     ref0 = add_habiles(liq0, -10, fer); reft = add_habiles(liq, -10, fer)
     bc = {"cer": None, "cer_fecha": None, "uva": None, "pf30": None, "tamar": None, "tamar_fecha": None, "ipc": None, "ipc_fecha": None}
     ratio = None; cer_s = {}
-    if not OFFLINE:
+    if hist:
+        full = hist["cer"]; lim = cer_conocido_hasta(hoy).isoformat()
+        cer_s = {k: v for k, v in full.items() if k <= lim}
+        if cer_s:
+            f_last = max(cer_s); bc["cer"], bc["cer_fecha"] = cer_s[f_last], f_last
+        a, b = full.get(ref0.isoformat()), full.get(reft.isoformat())
+        if a and b: ratio = b / a
+    elif not OFFLINE:
         try:
             s = bcra_series(30, (ref0 - timedelta(days=5)).isoformat(), (hoy + timedelta(days=40)).isoformat())
             if s:
@@ -259,8 +276,69 @@ def compute():
                     fija = interp(fxs, fys, d); row["fija_tna"] = fija
                     if x["margen"] is not None: row["tamar_eq"] = fija - x["margen"]
         tam.append(row)
+    # ---- Curva fija ajustada: TEA = a + b*ln(días) ----
+    fpts = [(math.log(r["d"]), r["tea"]) for r in fix if r["d"] >= 20]
+    fija_fit = None
+    if len(fpts) >= 3:
+        n = len(fpts); mx = sum(p[0] for p in fpts) / n; my = sum(p[1] for p in fpts) / n
+        sxx = sum((p[0] - mx) ** 2 for p in fpts)
+        if sxx > 0:
+            fb = sum((p[0] - mx) * (p[1] - my) for p in fpts) / sxx; fa = my - fb * mx
+            fija_fit = lambda d: fa + fb * math.log(max(d, 1))
+    for r in fix: r["tea_fit"] = fija_fit(r["d"]) if fija_fit else None
+    dmin_f = min((r["d"] for r in fix), default=None); dmax_f = max((r["d"] for r in fix), default=None)
+    dmax_c = max((r["d"] for r in cer_rows), default=None)
+    k0 = cer_s[max(cer_s)] / cer_base if (cer_s and cer_base) else None
+    def need_d(d):  # CER(vto-10)/CER(liq-10) de equilibrio, desde las curvas ajustadas
+        return ((1 + fija_fit(d) / 100) / (1 + fit(d) / 100)) ** (d / 365)
+    def ipc_prom(d):  # IPC mensual promedio implícito hasta un plazo, sin el CER ya conocido
+        if not (fija_fit and fit and k0 and cer_last) or not (dmin_f <= d <= dmax_f * 1.02): return None
+        v10 = add_habiles(liq + timedelta(days=d), -10, fer); unk = (v10 - cer_last).days
+        if unk < 15: return None
+        return ((need_d(d) / k0) ** (30.4 / unk) - 1) * 100
+    # ---- Inflación implícita mes a mes (como la tabla de 1816) ----
+    mensual = []
+    if fija_fit and fit and k0 and cer_last:
+        rem_m = inst["rem"].get("mensual", {})
+        def L(X):  # log del CER desconocido acumulado entre cer_last y X (fecha de CER)
+            if X <= cer_last: return 0.0
+            v = add_habiles(X, 10, fer); d = (v - liq).days
+            if d > dmax_f * 1.02 or d < 1: return None
+            return math.log(need_d(max(d, dmin_f)) / k0)
+        y, m = ipc_mes(cer_last + timedelta(days=1))
+        for _ in range(18):
+            y1, m1 = (y, m + 1) if m < 12 else (y + 1, 1)
+            y2, m2 = (y1, m1 + 1) if m1 < 12 else (y1 + 1, 1)
+            la, lb = L(date(y1, m1, 15)), L(date(y2, m2, 15))
+            if la is None or lb is None: break
+            key = f"{y}-{m:02d}"
+            mensual.append({"mes": key, "lbl": lbl((y, m)), "ipc": (math.exp(lb - la) - 1) * 100, "rem": rem_m.get(key)})
+            y, m = y1, m1
+    # ---- Forwards ----
+    def fwd(r1, d1, r2, d2):
+        return (((1 + r2 / 100) ** (d2 / 365) / (1 + r1 / 100) ** (d1 / 365)) ** (365 / (d2 - d1)) - 1) * 100
+    fw_cer = [{"de": a["t"], "a": b["t"], "desde": a["v"], "hasta": b["v"], "fwd": fwd(a["r"], a["d"], b["r"], b["d"]), "spread": b["r"] - a["r"]}
+              for a, b in zip(cer_rows, cer_rows[1:]) if a["d"] >= 85 and b["d"] - a["d"] >= 20]
+    fw_fija = [{"de": a["t"], "a": b["t"], "desde": a["v"], "hasta": b["v"], "fwd": fwd(a["tea"], a["d"], b["tea"], b["d"]), "spread": b["tea"] - a["tea"]}
+               for a, b in zip(fix, fix[1:]) if b["d"] - a["d"] >= 20]
+    cr = {r["t"]: r for r in cer_rows}
+    def par(t1, t2):
+        if t1 in cr and t2 in cr and cr[t2]["d"] > cr[t1]["d"]:
+            return fwd(cr[t1]["r"], cr[t1]["d"], cr[t2]["r"], cr[t2]["d"]), cr[t2]["r"] - cr[t1]["r"]
+        return None, None
+    # ---- Series a plazo constante (para el histórico y las estadísticas) ----
+    H_ = {}
+    H_["ipc_impl_3m"] = ipc_prom(91); H_["ipc_impl_6m"] = ipc_prom(182)
+    H_["tea_fija_3m"] = fija_fit(91) if fija_fit and dmin_f <= 91 <= dmax_f else None
+    H_["tea_fija_6m"] = fija_fit(182) if fija_fit and dmin_f <= 182 <= dmax_f * 1.02 else None
+    for k, dd in (("real_cer_6m", 182), ("real_cer_1a", 365), ("real_cer_2a", 730)):
+        H_[k] = fit(dd) if fit and dmax_c and dd <= dmax_c * 1.02 else None
+    H_["fwd_real_1a1a"] = fwd(fit(365), 365, fit(730), 730) if fit and dmax_c and dmax_c >= 715 else None
+    H_["fwd_real_TZXD7_TZXD8"], H_["spread_TZXD8_TZXD7"] = par("TZXD7", "TZXD8")
+    H_["fwd_real_TZX27_TZX28"], H_["spread_TZX28_TZX27"] = par("TZX27", "TZX28")
+    H_["ipc_mes_1"] = mensual[0]["ipc"] if mensual else None
     rem = inst["rem"]
-    return {"hora": datetime.now().strftime("%d/%m/%Y %H:%M:%S"), "liq": liq.isoformat(), "fuente_precios": src,
+    return {"fecha": hoy.isoformat(), "mensual": mensual, "fwd_cer": fw_cer, "fwd_fija": fw_fija, "series": H_,"hora": datetime.now().strftime("%d/%m/%Y %H:%M:%S"), "liq": liq.isoformat(), "fuente_precios": src,
             "offline": OFFLINE, "avisos": avisos, "bcra": bc, "cer_ratio": ratio, "tamar_hoy": tamar_hoy,
             "fija": fix, "cer": cer_rows, "curva_cer": "ajustada a+b·ln(días), 3m-2a" if fit else "interpolada par a par", "tamar": tam, "rem": rem,
             "calendario": [c for c in inst["calendario"] if c[0] >= hoy.isoformat()]}

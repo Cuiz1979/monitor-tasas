@@ -256,7 +256,15 @@
     "2027-12-31",
     22.5
    ]
-  ]
+  ],
+  "mensual": {
+   "2026-11": 1.8,
+   "2026-12": 1.9,
+   "2027-01": 1.8,
+   "2027-02": 1.7,
+   "2027-03": 1.8
+  },
+  "_nota_mensual": "REM mes a mes (mediana). Tomado de la pantalla de 1816 del 4/12/2026. Actualizar con cada REM."
  },
  "calendario": [
   [
