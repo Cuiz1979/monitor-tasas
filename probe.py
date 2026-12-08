@@ -1,7 +1,6 @@
 import json, urllib.request
-for ep in ("arg_notes","arg_bonds"):
-    j=json.load(urllib.request.urlopen(urllib.request.Request("https://data912.com/live/"+ep,headers={"User-Agent":"m"}),timeout=20))
-    print(ep, " ".join(sorted(f'{r["symbol"]}:{r.get("c")}:{r.get("px_bid")}:{r.get("px_ask")}' for r in j)))
-for t in ("S29E7","TZXD8"):
+for t in ("S29E7","TZXD8","T30J7"):
     j=json.load(urllib.request.urlopen(urllib.request.Request("https://data912.com/historical/bonds/"+t,headers={"User-Agent":"m"}),timeout=20))
-    print(t, len(j), j[:2], j[-2:])
+    print("HIST",t,type(j).__name__, str(j)[:500])
+    if isinstance(j,dict):
+        for k,v in j.items(): print("HIST",t,k,type(v).__name__, (len(v) if hasattr(v,'__len__') else v), str(v)[:200], str(v)[-200:])
