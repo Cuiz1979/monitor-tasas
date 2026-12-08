@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 8
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy1.outputs.page_url || steps.deploy.outputs.page_url }}
     env:
       TZ: America/Argentina/Buenos_Aires
       # Claves de 1816 (opcionales). Se cargan en Settings > Secrets and variables > Actions.
@@ -62,7 +62,14 @@ jobs:
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
+      - id: deploy1
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Esperar y reintentar publicación
+        if: steps.deploy1.outcome == 'failure'
+        run: sleep 20
       - id: deploy
+        if: steps.deploy1.outcome == 'failure'
         uses: actions/deploy-pages@v4
       - name: Mantener activa la tarea programada
         # GitHub apaga las tareas programadas de repos sin actividad en 60 días. Esto la vuelve a activar.

@@ -80,10 +80,15 @@ def reconstruir(desde_s):
         p = {t: s[f] for t, s in px.items() if f in s}
         # Solo días con casi toda la curva: con pocos bonos el ajuste no es confiable.
         nf = sum(1 for x in inst["fija"] if x["ticker"] in p); nc = sum(1 for x in inst["cer"] if x["ticker"] in p)
-        if nf < 5 or nc < len(inst["cer"]) - 1: continue
+        pesos_ok = nf >= 5 and nc >= len(inst["cer"]) - 1
+        if not pesos_ok and not any(x["ticker"] in p for x in inst.get("hd", [])): continue
         try:
             d = M.compute({"hoy": date.fromisoformat(f), "px": p, "cer": cer})
-            rows[f] = fila(d, "reconstruido (cierre BYMA)"); n += 1
+            r = fila(d, "reconstruido (cierre BYMA)")
+            if not pesos_ok:  # con pocos bonos en pesos la curva no es confiable: solo se guardan los de dólares
+                for k in SERIES:
+                    if not k.startswith(("tir_", "fwd_AO", "fwd_GD", "spread_AO", "spread_GD", "spread_AL")): r[k] = ""
+            rows[f] = r; n += 1
         except Exception as e:
             print(f, "error:", e)
     escribir(rows); print("reconstruidos", n, "días; total", len(rows))
